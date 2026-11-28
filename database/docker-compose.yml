@@ -1,0 +1,11 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16      # free PostgreSQL 16 with the pgvector extension included
+    container_name: utica_db
+    environment:
+      POSTGRES_PASSWORD: utica
+      POSTGRES_DB: utica
+    ports: ["5432:5432"]
+    volumes: ["utica_pgdata:/var/lib/postgresql/data"]
+volumes:
+  utica_pgdata:

@@ -1,0 +1,25 @@
+term,calendar,code,label,start_date,end_date
+Fall 2026,ground,1,Full semester on ground,2026-08-24,2026-12-11
+Fall 2026,ground,H1,First half on ground,2026-08-24,2026-10-16
+Fall 2026,ground,H2,Second half on ground,2026-10-19,2026-12-11
+Fall 2026,ground,T1,First third on ground,2026-08-24,2026-09-25
+Fall 2026,ground,T2,Second third on ground,2026-09-28,2026-10-30
+Fall 2026,ground,T3,Third third on ground,2026-11-02,2026-12-11
+Fall 2026,online,D3,Full semester online,2026-08-24,2026-12-11
+Fall 2026,online,D1,First half online,2026-08-24,2026-10-16
+Fall 2026,online,D2,Second half online,2026-10-19,2026-12-11
+Fall 2026,online,DT1,First third online,2026-08-24,2026-09-25
+Fall 2026,online,DT2,Second third online,2026-09-28,2026-10-30
+Fall 2026,online,DT3,Third third online,2026-11-02,2026-12-04
+Spring 2027,ground,1,Full term on ground,2027-01-11,2027-05-01
+Spring 2027,ground,H1,First half on ground,2027-01-11,2027-03-05
+Spring 2027,ground,H2,Second half on ground,2027-03-15,2027-05-01
+Spring 2027,ground,T1,First third on ground,2027-01-11,2027-02-12
+Spring 2027,ground,T2,Second third on ground,2027-02-15,2027-03-19
+Spring 2027,ground,T3,Third third on ground,2027-03-22,2027-05-01
+Spring 2027,online,D3,Full semester online,2027-01-11,2027-04-30
+Spring 2027,online,D1,First half online,2027-01-11,2027-03-05
+Spring 2027,online,D2,Second half online,2027-03-08,2027-04-30
+Spring 2027,online,DT1,First third online,2027-01-11,2027-02-12
+Spring 2027,online,DT2,Second third online (PDF says 2026 dates; corrected to 2027),2027-02-15,2027-03-19
+Spring 2027,online,DT3,Third third online,2027-03-22,2027-04-23
