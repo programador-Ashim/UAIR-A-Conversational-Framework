@@ -1,0 +1,17 @@
+import json, sys
+from tools import login, general_tools
+def show(title,obj,n=1200): print(f"\n=== {title}\n"+json.dumps(obj,indent=1,default=str)[:n])
+g=general_tools()
+show("get_course CSC 322",g.get_course("csc322"),1500)
+show("find_sections CSC 201 Fall 2026",g.find_sections("CSC 201",term="Fall 2026"),1800)
+show("find_sections Tuesday Spring 2027 gen ed Culture and Society",{'count':g.find_sections(day="Tuesday",term="Spring 2027",gen_ed_attribute="Culture and Society")['count']})
+show("search_courses machine learning",g.search_courses("machine learning"))
+show("calendar withdraw Spring 2027",g.get_calendar_dates(term="Spring 2027",keyword="withdraw"))
+show("policy: repeat a course",g.search_policy("repeating a course grade",audience="undergraduate",limit=1),900)
+t=login("mock0008")
+show("my profile Sophia",t.get_my_profile())
+show("check_eligibility CSC 322 (Sophia)",t.check_eligibility("CSC 322"),1500)
+t=login("MOCK0002"); show("check_eligibility CSC 102 (Noah)",t.check_eligibility("CSC 102"),1500)
+show("check_eligibility MAT 201 (Noah)",t.check_eligibility("MAT 201"),1500)
+t=login("MOCK0010"); r=t.get_my_requirements(); show("requirements Zara",r,3000)
+print("\nlogin unknown ->",login("NOPE"))

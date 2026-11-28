@@ -1,0 +1,119 @@
+course_code,requirement_type,option_no,item_type,required_course,condition_text,concurrent_allowed,raw_text
+ANT 415,prerequisite,1,course,ANT 101,,false,ANT 101 or SOC 151 or Permission of Instructor
+ANT 415,prerequisite,2,course,SOC 151,,false,ANT 101 or SOC 151 or Permission of Instructor
+ANT 415,prerequisite,3,condition,,Permission of instructor,false,ANT 101 or SOC 151 or Permission of Instructor
+CMM 303,prerequisite,1,course,CMM 103,,false,CMM 103 or THE 136
+CMM 303,prerequisite,2,course,THE 136,,false,CMM 103 or THE 136
+CSC 102,prerequisite,1,course,CSC 101,,false,CSC 101
+CSC 206,prerequisite,1,condition,,Permission of instructor,false,Permission of Instructor
+CSC 217,prerequisite,1,course,CSC 117,,false,CSC 117
+CSC 225,prerequisite,1,course,CSC 101,,false,CSC 101
+CSC 301,prerequisite,1,course,CSC 201,,false,CSC 201
+CSC 303,prerequisite,1,course,CSC 101,,false,CSC 101 and CSC 201
+CSC 303,prerequisite,1,course,CSC 201,,false,CSC 101 and CSC 201
+CSC 316,prerequisite,1,course,CSC 101,,false,CSC 101 and CSC 102
+CSC 316,prerequisite,1,course,CSC 102,,false,CSC 101 and CSC 102
+CSC 322,prerequisite,1,course,CSC 102,,false,CSC 102 and CSC 301
+CSC 322,prerequisite,1,course,CSC 301,,true,CSC 102 and CSC 301
+CSC 323,prerequisite,1,course,CSC 101,,false,CSC 101
+CSC 325,prerequisite,1,course,CSC 102,,false,CSC 102
+CSC 338,prerequisite,1,course,CRJ 101,,false,CRJ 101 or CYB 233
+CSC 338,prerequisite,2,course,CYB 233,,false,CRJ 101 or CYB 233
+CSC 343,prerequisite,1,course,CSC 102,,false,CSC 102 and CSC 201
+CSC 343,prerequisite,1,course,CSC 201,,false,CSC 102 and CSC 201
+CSC 407,prerequisite,1,course,CSC 101,,false,CSC 101 and CSC 323
+CSC 407,prerequisite,1,course,CSC 323,,false,CSC 101 and CSC 323
+CSC 408,prerequisite,1,course,CSC 322,,false,CSC 322 and CSC 433
+CSC 408,prerequisite,1,course,CSC 433,,false,CSC 322 and CSC 433
+CSC 411,corequisite,1,course,CSC 322,,false,CSC 322
+CSC 415,prerequisite,1,course,CSC 322,,false,CSC 322
+CSC 417,prerequisite,1,course,CSC 322,,false,"CSC 322, MAT 331, CSC 201"
+CSC 417,prerequisite,1,course,MAT 331,,false,"CSC 322, MAT 331, CSC 201"
+CSC 417,prerequisite,1,course,CSC 201,,false,"CSC 322, MAT 331, CSC 201"
+CSC 425,prerequisite,1,course,CSC 303,,false,CSC 303
+CSC 427,prerequisite,1,course,CSC 417,,false,CSC 417
+CSC 432,prerequisite,1,course,CSC 101,,false,"CSC 101, CYB 233 and CSC 323"
+CSC 432,prerequisite,1,course,CYB 233,,false,"CSC 101, CYB 233 and CSC 323"
+CSC 432,prerequisite,1,course,CSC 323,,false,"CSC 101, CYB 233 and CSC 323"
+CSC 433,prerequisite,1,course,CSC 322,,false,CSC 322
+CSC 437,prerequisite,1,course,CSC 417,,false,CSC 417
+CSC 445,prerequisite,1,course,CSC 322,,false,CSC 322 and CSC 343
+CSC 445,prerequisite,1,course,CSC 343,,false,CSC 322 and CSC 343
+CSC 455,prerequisite,1,course,CSC 322,,false,CSC 322 and CSC 433
+CSC 455,prerequisite,1,course,CSC 433,,false,CSC 322 and CSC 433
+CSC 465,prerequisite,1,course,CSC 322,,false,CSC 322 and CSC 433
+CSC 465,prerequisite,1,course,CSC 433,,false,CSC 322 and CSC 433
+CYB 205,prerequisite,1,course,CYB 107,,false,CYB 107
+CYB 233,prerequisite,1,course,CYB 101,,false,CYB 101
+CYB 355,prerequisite,1,course,CYB 205,,false,CYB 205
+ECN 448,prerequisite,1,course,ECN 241,,false,ECN 241 and MAT 143
+ECN 448,prerequisite,1,course,MAT 143,,false,ECN 241 and MAT 143
+ECN 475,prerequisite,1,course,ECN 448,,false,ECN 448
+ENG 233,prerequisite,1,course,ENG 101,,false,ENG 101 and ENG 102
+ENG 233,prerequisite,1,course,ENG 102,,false,ENG 101 and ENG 102
+ENG 233,pre_or_corequisite,1,course,ENG 102,,false,ENG 102
+ENG 375,prerequisite,1,course,ENG 102,,false,ENG 102
+ENV 313,prerequisite,1,course,ENV 201,,false,ENV 201
+FIN 333,prerequisite,1,course,ACC 201,,false,ACC 201
+FIN 475,prerequisite,1,course,ECN 448,,false,ECN 448
+FRE 102,prerequisite,1,course,FRE 101,,false,FRE 101 or equivalent
+FRE 102,prerequisite,2,condition,,equivalent,false,FRE 101 or equivalent
+GOL 115L,corequisite,1,course,GOL 115,,false,GOL 115
+HIS 200,prerequisite,1,condition,,Permission of instructor,false,Permission of the instructor
+HIS 400,prerequisite,1,condition,,Permission of instructor,false,Permission of the Instructor
+HLS 445,prerequisite,1,course,MAT 112,,false,MAT 112 or PSY 211/SOC 211; junior/senior standing
+HLS 445,prerequisite,1,condition,,Junior or senior standing,false,MAT 112 or PSY 211/SOC 211; junior/senior standing
+HLS 445,prerequisite,2,course,PSY 211,,false,MAT 112 or PSY 211/SOC 211; junior/senior standing
+HLS 445,prerequisite,2,condition,,Junior or senior standing,false,MAT 112 or PSY 211/SOC 211; junior/senior standing
+HLS 445,prerequisite,3,course,SOC 211,,false,MAT 112 or PSY 211/SOC 211; junior/senior standing
+HLS 445,prerequisite,3,condition,,Junior or senior standing,false,MAT 112 or PSY 211/SOC 211; junior/senior standing
+ITA 102,prerequisite,1,course,ITA 101,,false,ITA 101 or equivalent
+ITA 102,prerequisite,2,condition,,equivalent,false,ITA 101 or equivalent
+JLM 381,prerequisite,1,course,ENG 102,,false,ENG 102
+MAT 100,prerequisite,1,condition,,Admission by Mathematics Placement Test,false,Admission by Mathematics Placement Test
+MAT 107,prerequisite,1,course,MAT 100,,false,"MAT 100, or satisfactory performance in Mathematics Placement Test administered by mathematics department, or Permission of Instructor"
+MAT 107,prerequisite,2,condition,,satisfactory performance in Mathematics Placement Test administered by mathematics department,false,"MAT 100, or satisfactory performance in Mathematics Placement Test administered by mathematics department, or Permission of Instructor"
+MAT 107,prerequisite,3,condition,,Permission of instructor,false,"MAT 100, or satisfactory performance in Mathematics Placement Test administered by mathematics department, or Permission of Instructor"
+MAT 112,prerequisite,1,course,MAT 100,,false,"MAT 100, or satisfactory performance in Mathematics Placement Test administered by mathematics department, or permission of instructor"
+MAT 112,prerequisite,2,condition,,satisfactory performance in Mathematics Placement Test administered by mathematics department,false,"MAT 100, or satisfactory performance in Mathematics Placement Test administered by mathematics department, or permission of instructor"
+MAT 112,prerequisite,3,condition,,Permission of instructor,false,"MAT 100, or satisfactory performance in Mathematics Placement Test administered by mathematics department, or permission of instructor"
+MAT 124,prerequisite,1,course,MAT 100,,false,"MAT 100 or satisfactory performance in Mathematics Placement Test administered by the mathematics department, or Permission of Instructor"
+MAT 124,prerequisite,2,condition,,satisfactory performance in Mathematics Placement Test administered by the mathematics department,false,"MAT 100 or satisfactory performance in Mathematics Placement Test administered by the mathematics department, or Permission of Instructor"
+MAT 124,prerequisite,3,condition,,Permission of instructor,false,"MAT 100 or satisfactory performance in Mathematics Placement Test administered by the mathematics department, or Permission of Instructor"
+MAT 143,prerequisite,1,course,MAT 100,,false,"MAT 100, or satisfactory performance in Mathematics Placement Test administered by mathematics department, or permission of instructor"
+MAT 143,prerequisite,2,condition,,satisfactory performance in Mathematics Placement Test administered by mathematics department,false,"MAT 100, or satisfactory performance in Mathematics Placement Test administered by mathematics department, or permission of instructor"
+MAT 143,prerequisite,3,condition,,Permission of instructor,false,"MAT 100, or satisfactory performance in Mathematics Placement Test administered by mathematics department, or permission of instructor"
+MAT 151,prerequisite,1,course,MAT 124,,false,"MAT 124, or satisfactory performance in Mathematics Placement Test administered by mathematics department, or permission of instructor"
+MAT 151,prerequisite,2,condition,,satisfactory performance in Mathematics Placement Test administered by mathematics department,false,"MAT 124, or satisfactory performance in Mathematics Placement Test administered by mathematics department, or permission of instructor"
+MAT 151,prerequisite,3,condition,,Permission of instructor,false,"MAT 124, or satisfactory performance in Mathematics Placement Test administered by mathematics department, or permission of instructor"
+MAT 201,prerequisite,1,course,MAT 151,,false,"MAT 151 or satisfactory performance in mathematics placement test administered by mathematics department, or permission of instructor"
+MAT 201,prerequisite,2,condition,,satisfactory performance in mathematics placement test administered by mathematics department,false,"MAT 151 or satisfactory performance in mathematics placement test administered by mathematics department, or permission of instructor"
+MAT 201,prerequisite,3,condition,,Permission of instructor,false,"MAT 151 or satisfactory performance in mathematics placement test administered by mathematics department, or permission of instructor"
+MAT 202,prerequisite,1,course,MAT 201,,false,MAT 201
+MAT 301,prerequisite,1,course,MAT 202,,false,MAT 202
+MAT 321,prerequisite,1,course,MAT 301,,false,MAT 301
+MAT 331,prerequisite,1,course,MAT 151,,false,MAT 151 or MAT 201
+MAT 331,prerequisite,2,course,MAT 201,,false,MAT 151 or MAT 201
+PHY 261,prerequisite,1,course,MAT 201,,false,MAT 201 or Permission of Instructor
+PHY 261,prerequisite,2,condition,,Permission of instructor,false,MAT 201 or Permission of Instructor
+PHY 262,prerequisite,1,course,PHY 261,,false,PHY 261 and MAT 202 or Permission of Instructor
+PHY 262,prerequisite,1,course,MAT 202,,false,PHY 261 and MAT 202 or Permission of Instructor
+PHY 262,prerequisite,2,condition,,Permission of instructor,false,PHY 261 and MAT 202 or Permission of Instructor
+PSY 211,prerequisite,1,course,MAT 107,,false,"MAT 107, MAT 124, MAT 143, MAT 151, MAT 201, or a math placement score of 2 to 4, or a 3C test score of 070 to100"
+PSY 211,prerequisite,2,course,MAT 124,,false,"MAT 107, MAT 124, MAT 143, MAT 151, MAT 201, or a math placement score of 2 to 4, or a 3C test score of 070 to100"
+PSY 211,prerequisite,3,course,MAT 143,,false,"MAT 107, MAT 124, MAT 143, MAT 151, MAT 201, or a math placement score of 2 to 4, or a 3C test score of 070 to100"
+PSY 211,prerequisite,4,course,MAT 151,,false,"MAT 107, MAT 124, MAT 143, MAT 151, MAT 201, or a math placement score of 2 to 4, or a 3C test score of 070 to100"
+PSY 211,prerequisite,5,course,MAT 201,,false,"MAT 107, MAT 124, MAT 143, MAT 151, MAT 201, or a math placement score of 2 to 4, or a 3C test score of 070 to100"
+PSY 211,prerequisite,6,condition,,a math placement score of 2 to 4,false,"MAT 107, MAT 124, MAT 143, MAT 151, MAT 201, or a math placement score of 2 to 4, or a 3C test score of 070 to100"
+PSY 211,prerequisite,7,condition,,a 3C test score of 070 to100,false,"MAT 107, MAT 124, MAT 143, MAT 151, MAT 201, or a math placement score of 2 to 4, or a 3C test score of 070 to100"
+SOC 211,prerequisite,1,course,MAT 107,,false,"MAT 107, MAT 124, MAT 143, MAT 151, MAT 201, or a math placement score of 2 to 4, or a 3C test score of 070 to100"
+SOC 211,prerequisite,2,course,MAT 124,,false,"MAT 107, MAT 124, MAT 143, MAT 151, MAT 201, or a math placement score of 2 to 4, or a 3C test score of 070 to100"
+SOC 211,prerequisite,3,course,MAT 143,,false,"MAT 107, MAT 124, MAT 143, MAT 151, MAT 201, or a math placement score of 2 to 4, or a 3C test score of 070 to100"
+SOC 211,prerequisite,4,course,MAT 151,,false,"MAT 107, MAT 124, MAT 143, MAT 151, MAT 201, or a math placement score of 2 to 4, or a 3C test score of 070 to100"
+SOC 211,prerequisite,5,course,MAT 201,,false,"MAT 107, MAT 124, MAT 143, MAT 151, MAT 201, or a math placement score of 2 to 4, or a 3C test score of 070 to100"
+SOC 211,prerequisite,6,condition,,a math placement score of 2 to 4,false,"MAT 107, MAT 124, MAT 143, MAT 151, MAT 201, or a math placement score of 2 to 4, or a 3C test score of 070 to100"
+SOC 211,prerequisite,7,condition,,a 3C test score of 070 to100,false,"MAT 107, MAT 124, MAT 143, MAT 151, MAT 201, or a math placement score of 2 to 4, or a 3C test score of 070 to100"
+SPA 102,prerequisite,1,course,SPA 101,,false,SPA 101 or equivalent
+SPA 102,prerequisite,2,condition,,equivalent,false,SPA 101 or equivalent
+SPA 125,prerequisite,1,course,SPA 115,,false,SPA 115
+THE 375,prerequisite,1,course,ENG 102,,false,ENG 102

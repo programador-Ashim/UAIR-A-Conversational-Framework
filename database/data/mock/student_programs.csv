@@ -1,0 +1,28 @@
+sp_id,banner_id,program,program_type,program_detail
+1,MOCK0001,Computer Science (B.S.),major,Computer Science
+2,MOCK0001,General Education (37 credits),general_education,
+3,MOCK0002,Computer Science (B.S.),major,Computer Science
+4,MOCK0002,General Education (37 credits),general_education,
+5,MOCK0003,Computer Science (B.S.),major,Computer Science
+6,MOCK0003,General Education (37 credits),general_education,
+7,MOCK0003,Computer Science (B.S.),concentration,Intelligent Systems
+8,MOCK0004,Computer Science (B.S.),major,Computer Science
+9,MOCK0004,General Education (37 credits),general_education,
+10,MOCK0004,Computer Science (B.S.),concentration,Scientific
+11,MOCK0005,Computer Science (B.S.),major,Computer Science
+12,MOCK0005,General Education (37 credits),general_education,
+13,MOCK0005,Computer Science (B.S.),concentration,Software Development
+14,MOCK0006,Computer Science (B.S.),major,Computer Science
+15,MOCK0006,General Education (37 credits),general_education,
+16,MOCK0006,Computer Science (B.S.),concentration,Business
+17,MOCK0006,,minor,Mathematics
+18,MOCK0007,Computer Science (B.S.),major,Computer Science
+19,MOCK0007,General Education (37 credits),general_education,
+20,MOCK0007,Computer Science (B.S.),concentration,Computer Security
+21,MOCK0008,Computer Science (B.S.),major,Computer Science
+22,MOCK0008,General Education (37 credits),general_education,
+23,MOCK0008,Computer Science (B.S.),concentration,Scientific
+24,MOCK0009,Computer Science (M.S.),major,Computer Science
+25,MOCK0009,Computer Science (M.S.),track,Artificial Intelligence
+26,MOCK0010,Computer Science (M.S.),major,Computer Science
+27,MOCK0010,Computer Science (M.S.),track,Software Development

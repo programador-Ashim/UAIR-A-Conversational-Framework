@@ -1,0 +1,11 @@
+banner_id,first_name,last_name,level,status,entry_term
+MOCK0001,Ava,Brightman,undergraduate,admitted_not_started,Spring 2027
+MOCK0002,Noah,Fairweather,undergraduate,active,Fall 2026
+MOCK0003,Mia,Calderbank,undergraduate,active,Fall 2025
+MOCK0004,Liam,Hartwell,undergraduate,active,Fall 2024
+MOCK0005,Emma,Stonebridge,undergraduate,active,Fall 2023
+MOCK0006,Olivia,Redfern,undergraduate,active,Fall 2024
+MOCK0007,Ethan,Voss,undergraduate,active,Fall 2026
+MOCK0008,Sophia,Lindgren,undergraduate,active,Fall 2024
+MOCK0009,Kai,Ellsworth,graduate,active,Fall 2026
+MOCK0010,Zara,Whitlock,graduate,active,Fall 2024
