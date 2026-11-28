@@ -37,3 +37,7 @@ ask the agent for someone else's record. Without login, only the general tools w
 - Minor requirements outside Computer Science and the 4+1 course list are not in the database: refer to the adviser.
 - Policy answers must come from `search_policy` passages only.
 - Mock students only. Do not use real student data without the university's permission.
+
+## Notes
+- `get_calendar_dates`: always pass `part_of_term` (use `'1'` for normal full-term ground classes) together with `term` and `calendar`. Without it the tool returns every part of term (including 7-week and online sessions), which mixes dates. Default to `calendar='ground'` unless the student says online or ABSN.
+- `search_courses` is keyword-ranked, so a loose query like "machine learning" can also return weaker matches (e.g. CSC 638). Use the top result and confirm with `get_course`.
