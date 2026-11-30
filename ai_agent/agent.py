@@ -1,0 +1,928 @@
+"""UAIR academic assistant: Qwen3 chooses tools; Python executes approved DB tools.
+
+Run from repository root: python -m agent.agent --banner-id MOCK0003
+Mock student IDs are for demonstrations ONLY, not real authentication.
+"""
+from __future__ import annotations
+
+import argparse
+import inspect
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+DB_DIR = ROOT / "database"
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434/api/chat")
+MODEL = os.getenv("OLLAMA_MODEL", "qwen3:4b")
+PROMPT_PATH = Path(__file__).with_name("system_prompt.txt")
+PROMPT = PROMPT_PATH.read_text(encoding="utf-8") if PROMPT_PATH.exists() else ""
+
+
+def _spec(name: str, description: str, properties: dict, required=()):
+    return {"type": "function", "function": {"name": name, "description": description,
+            "parameters": {"type": "object", "properties": properties,
+                           "required": list(required), "additionalProperties": False}}}
+
+
+def S(description: str):
+    return {"type": "string", "description": description}
+
+
+def I(description: str):
+    return {"type": "integer", "description": description}
+
+
+TOOLS_GENERAL = [
+    _spec("get_course", "Get facts, title and credits for a known course code.",
+          {"course_code": S("e.g. CSC 322")}, ["course_code"]),
+    _spec("get_prerequisites", "Get prerequisite options and corequisite rules for a course.",
+          {"course_code": S("Course code")}, ["course_code"]),
+    _spec("search_courses", "Search the catalog by TOPIC, keyword or title, e.g. machine learning.",
+          {"query": S("Topic, e.g. machine learning"), "level": S("undergraduate or graduate"),
+           "limit": I("Maximum results")}, ["query"]),
+    _spec("find_sections", "Find scheduled sections, instructor and meeting days/times; no seat counts.",
+          {"course_code": S("Optional course code"), "term": S("e.g. Fall 2026"),
+           "day": S("e.g. Tuesday"), "instructor": S("Name"),
+           "delivery": S("online or in person"), "gen_ed_attribute": S("Attribute"),
+           "limit": I("Maximum sections")}),
+    _spec("get_calendar_dates", "Find academic deadlines. Withdrawal question: keyword=withdraw; supply term, calendar and part_of_term.",
+          {"term": S("e.g. Fall 2026"), "calendar": S("ground or online"),
+           "part_of_term": S("1 for ground full-term; do not guess online part"),
+           "keyword": S("withdraw for withdrawal questions"),
+           "on_or_after": S("YYYY-MM-DD"), "limit": I("Maximum events")},
+          ["term", "calendar", "part_of_term"]),
+    _spec("search_policy", "Retrieve actual policy passages. Never invent policies.",
+          {"query": S("Policy topic"), "audience": S("undergraduate or graduate"),
+           "limit": I("Maximum results")}, ["query"]),
+    _spec("get_program_requirements", "Get general degree requirements and non-course rules.",
+          {"program": S("e.g. Computer Science (B.S.)"), "group": S("Optional group")}, ["program"]),
+]
+TOOLS_STUDENT = [
+    _spec("get_my_profile", "Get authenticated mock student's profile and credit progress.", {}),
+    _spec("get_my_courses", "Get authenticated mock student's courses and transcript statuses.",
+          {"status": S("completed, in_progress, failed, withdrawn, transfer"),
+           "term": S("Optional term")}),
+    _spec("check_eligibility", "Check logged-in student's prerequisite eligibility.",
+          {"course_code": S("Target course")}, ["course_code"]),
+    _spec("get_my_requirements", "Get logged-in student's program requirements and statuses.", {}),
+]
+GENERAL_NAMES = {spec["function"]["name"] for spec in TOOLS_GENERAL}
+STUDENT_NAMES = {spec["function"]["name"] for spec in TOOLS_STUDENT}
+
+
+def _db_module():
+    if not (DB_DIR / "tools.py").is_file():
+        raise FileNotFoundError("Cannot find database/tools.py beside agent/")
+    if str(DB_DIR) not in sys.path:
+        sys.path.insert(0, str(DB_DIR))
+    from tools import general_tools, login
+    return general_tools, login
+
+
+def _call_ollama(messages: list[dict], tool_specs: list[dict]) -> dict:
+    payload = {"model": MODEL, "messages": messages, "stream": False,
+               "think": False, "options": {"temperature": 0, "num_predict": 900}}
+    if tool_specs:
+        payload["tools"] = tool_specs
+    request = urllib.request.Request(
+        OLLAMA_URL, data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=180) as response:
+            result = json.load(response)
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise RuntimeError(f"Ollama unavailable: {exc}") from exc
+    if result.get("error"):
+        raise RuntimeError(str(result["error"]))
+    if not isinstance(result.get("message"), dict):
+        raise RuntimeError("Ollama response missing message")
+    return result["message"]
+
+
+def _validate_args(fn, arguments: Any) -> dict:
+    if isinstance(arguments, str):
+        arguments = json.loads(arguments)
+    if not isinstance(arguments, dict):
+        raise ValueError("Tool arguments must be an object")
+    allowed = set(inspect.signature(fn).parameters)
+    if set(arguments) - allowed:
+        raise ValueError("Unknown parameters: " + ", ".join(sorted(set(arguments) - allowed)))
+    for key, value in arguments.items():
+        if isinstance(value, (dict, list, bool)) or value is None:
+            raise ValueError(f"Invalid value for {key}")
+        if isinstance(value, str) and len(value) > 300:
+            raise ValueError(f"Value too long for {key}")
+    return arguments
+
+
+def _extract_codes(value: Any) -> set[str]:
+    codes = set()
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if key in ("course_code", "course", "required_course") and isinstance(child, str):
+                match = re.fullmatch(r"\s*([A-Z]{2,4})\s*(\d{3}[A-Z]?)\s*", child.upper())
+                if match:
+                    codes.add(f"{match.group(1)} {match.group(2)}")
+            codes.update(_extract_codes(child))
+    elif isinstance(value, list):
+        for child in value:
+            codes.update(_extract_codes(child))
+    return codes
+
+
+def _requested_course_status(question: str) -> str | None:
+    q = " ".join(question.lower().split())
+    if not re.search(r"\b(my|i|me|i've)\b", q):
+        return None
+    if not re.search(r"\b(courses?|classes?|transcript)\b", q):
+        return None
+    done = bool(re.search(r"\b(completed|finished|passed|taken)\b", q))
+    ongoing = bool(re.search(r"in.progress|currently taking|taking now|enrolled", q))
+    if done == ongoing:
+        return None
+    return "completed" if done else "in_progress"
+
+
+def _format_transcript(result: Any, status: str | None) -> tuple[str, list[str]]:
+    if not isinstance(result, dict) or not isinstance(result.get("courses"), list):
+        return "Student course lookup returned an unexpected format.", []
+    rows = [r for r in result["courses"] if isinstance(r, dict)]
+    if status:
+        rows = [r for r in rows if str(r.get("status", "")).lower() == status]
+    if not rows:
+        return f"No {(status or 'recorded').replace('_', ' ')} courses found in these records.", []
+    lines = []
+    for r in rows:
+        code = str(r.get("course_code") or "Unknown course")
+        title = str(r.get("title") or "")
+        bits = [str(r[k]) for k in ("term",) if r.get(k)]
+        if r.get("credits") is not None:
+            bits.append(f"{r['credits']} credits")
+        if r.get("grade") is not None:
+            bits.append(f"grade {r['grade']}")
+        if not status and r.get("status"):
+            bits.append(str(r["status"]).replace("_", " "))
+        lines.append(f"- {code}: {title}" + (f" ({', '.join(bits)})" if bits else ""))
+    return (f"Your record lists {len(rows)} {(status or 'recorded').replace('_',' ')} courses:\n"
+            + "\n".join(lines) + "\nListed course credits are not necessarily earned credits.",
+            sorted(_extract_codes(rows)))
+
+
+def _clean_model_answer(content: Any) -> str:
+    if not isinstance(content, str):
+        return ""
+    text = re.sub(r"<think>.*?</think>", "", content, flags=re.I | re.S)
+    text = re.sub(r"<think>.*", "", text, flags=re.I | re.S).strip()
+    markers = ("okay, let me", "let me process", "the user asked", "i need to filter",
+               "let me check", "let me think", "wait, the", "first, i need to")
+    if not text or len(text) > 3000 or any(m in text[:400].lower() for m in markers):
+        return ""
+    return text
+
+
+def _normalize_event(value: str) -> str:
+    """Normalize punctuation/whitespace without conflating different event names."""
+    return " ".join(re.findall(r"[a-z0-9]+", value.casefold()))
+
+
+def _calendar_event_target(question: str) -> str | None:
+    q = _normalize_event(question)
+    if "last day of classes" in q or "classes end" in q:
+        return "last day of classes"
+    if any(s in q for s in ("first day of classes", "classes begin", "classes start",
+                             "semester begins", "semester begin", "semester starts", "semester start")):
+        return "first day of classes"
+    if "thanksgiving" in q:
+        return "thanksgiving"
+    if "add drop" in q or "add or drop" in q:
+        return "add drop"
+    if "final exam" in q:
+        return "final exam"
+    if "withdraw" in q:
+        return "withdraw"
+    return None
+
+
+def _format_calendar(result: Any, question: str, args: dict) -> str:
+    if not isinstance(result, dict) or not isinstance(result.get("events"), list):
+        return "Calendar tool returned an unexpected response."
+    events = [e for e in result["events"] if isinstance(e, dict)]
+    target = _calendar_event_target(question)
+    if target == "withdraw" and "withdraw" not in str(args.get("keyword", "")).casefold():
+        return "The withdrawal filter was not applied; the requested deadline is not verified."
+
+    if target:
+        if target in ("last day of classes", "first day of classes"):
+            # Strict equality ensures "Last Day to Place Class on Pass/Fail" is excluded.
+            matching = [e for e in events if _normalize_event(str(e.get("event") or "")) == target]
+        elif target == "add drop":
+            matching = [e for e in events if "add drop" in _normalize_event(str(e.get("event") or ""))]
+        elif target == "final exam":
+            matching = [e for e in events if "final exam" in _normalize_event(str(e.get("event") or ""))]
+        else:
+            matching = [e for e in events if target in _normalize_event(str(e.get("event") or ""))]
+        if not matching:
+            return ("No matching event was found in the retrieved calendar records. "
+                    "This does not prove the event is absent from the full calendar.")
+        events = matching
+    if not events:
+        return "No matching calendar events were returned for the requested term and part of term."
+    lines = []
+    for event in events[:12]:
+        start, end = event.get("start_date"), event.get("end_date")
+        date = f"{start} to {end}" if start and end and start != end else str(start or end or "Date unavailable")
+        lines.append(f"- {event.get('event') or 'Calendar event'}: {date}")
+    return "Academic calendar records matching your question:\n" + "\n".join(lines)
+
+
+def _format_search_courses(result: Any, args: dict) -> str:
+    """Format only the rows search_courses actually returned (no invented results)."""
+    if not isinstance(result, dict) or not isinstance(result.get("courses"), list):
+        return "Course search returned an unexpected response."
+    rows = [r for r in result["courses"] if isinstance(r, dict)]
+    query = str(result.get("query") or args.get("query") or "your search")
+    if not rows:
+        return f"No catalog matches found for '{query}' in the available database."
+    lines = [f"Catalog search for '{query}' returned {len(rows)} course(s):"]
+    for r in rows[:25]:
+        code = r.get("course_code") or "Unknown code"
+        title = r.get("title") or "Title unavailable"
+        details = []
+        if r.get("credits") is not None:
+            details.append(f"credits: {r['credits']}")
+        if r.get("level"):
+            details.append(str(r["level"]))
+        lines.append(f"- {code}: {title}" + (f" ({', '.join(details)})" if details else ""))
+    lines.append("Results are keyword matches; a match does not guarantee the course focuses on this topic.")
+    return "\n".join(lines)
+
+
+def _format_sections(result: Any, args: dict) -> str:
+    """Format actual sections and nested meeting records from database/tools.py."""
+    if not isinstance(result, dict) or not isinstance(result.get("sections"), list):
+        return "Section lookup returned an unexpected response."
+    sections = [r for r in result["sections"] if isinstance(r, dict)]
+    if not sections:
+        code = str(args.get("course_code") or "the requested course")
+        term = str(args.get("term") or "the requested term")
+        return (f"No sections of {code} are listed for {term} in these records. "
+                "This does not mean the course is never offered. "
+                "Live seat availability is not stored here.")
+    lines = [f"Found {len(sections)} scheduled section(s):"]
+    for sec in sections[:25]:
+        code = sec.get("course_code") or "Unknown course"
+        title = sec.get("course_title") or ""
+        crn = sec.get("crn") or "not listed"
+        term = sec.get("term") or "Term unavailable"
+        lines.append(f"- {code} {title} | {term} | CRN {crn}")
+        if sec.get("instructor"):
+            lines.append(f"  Instructor: {sec['instructor']}")
+        if sec.get("delivery"):
+            lines.append(f"  Delivery: {sec['delivery']}")
+        meetings = sec.get("meetings") or []
+        if meetings:
+            for m in meetings:
+                if not isinstance(m, dict):
+                    continue
+                days = m.get("days_full") or m.get("days") or "Days unlisted"
+                start = m.get("start_time") or "?"
+                end = m.get("end_time") or "?"
+                location = ", ".join(str(x) for x in (m.get("building"), m.get("room")) if x)
+                lines.append(f"  Meeting: {days}, {start}–{end}" + (f"; {location}" if location else ""))
+        else:
+            lines.append(f"  {sec.get('meeting_note') or 'No meeting times are listed.'}")
+    lines.append("Seat availability is not stored here; check the live schedule.")
+    return "\n".join(lines)
+
+
+
+# ============================================================
+# DETERMINISTIC, DATABASE-GROUNDED FORMATTERS FOR ALL 11 TOOLS
+# Qwen chooses tool + arguments; Python displays returned facts.
+# ============================================================
+
+def _label(value: Any, default: str = "Not listed") -> str:
+    return default if value is None or value == "" else str(value)
+
+
+def _policy_terms(query: str) -> set[str]:
+    """Use meaningful concepts; avoid generic words that match unrelated policy sections."""
+    ignored = {"about", "university", "academic", "policy", "college", "colleges",
+               "another", "undergraduate", "students", "student", "course", "courses",
+               "credit", "credits", "what", "does", "say", "from"}
+    words = {w for w in re.findall(r"[a-z]{4,}", query.casefold()) if w not in ignored}
+    # Normalize transfer variants into one distinct concept.
+    if any(w.startswith("transferr") or w.startswith("transfer") for w in words):
+        words = {w for w in words if not w.startswith("transferr") and not w.startswith("transfer")}
+        words.add("transfer")
+    if any(w.startswith("repeat") or w.startswith("repea") for w in words):
+        words = {w for w in words if not w.startswith("repea")}
+        words.add("repeat")
+    return words
+
+
+def _policy_relevance(row: dict, terms: set[str]) -> int:
+    if not terms:
+        return 0
+    section = str(row.get("section") or "").casefold()
+    body = str(row.get("text") or "").casefold()
+    return sum(5 for t in terms if t in section) + sum(1 for t in terms if t in body)
+
+
+def _policy_excerpt(text: str, query: str, max_chars: int = 560) -> str:
+    """Extract only source text directly relevant to the query."""
+    clean = " ".join(text.split())
+    sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z])", clean)
+    terms = _policy_terms(query)
+    matching = [sentence for sentence in sentences if any(term in sentence.casefold() for term in terms)]
+    if not matching:
+        return ""
+    selected = []
+    used = 0
+    for sentence in matching:
+        if len(sentence) + used + 1 > max_chars:
+            if not selected:
+                selected.append(sentence[:max_chars].rstrip() + "…")
+            break
+        selected.append(sentence)
+        used += len(sentence) + 1
+        if len(selected) >= 2:
+            break
+    return " ".join(selected).strip()
+
+
+def _format_policy(data: Any, args: dict, question: str) -> str: 
+    if not isinstance(data, dict) or not isinstance(data.get("passages"), list):
+        return "Policy search returned an unexpected result."
+    rows = [x for x in data["passages"] if isinstance(x, dict) and str(x.get("text") or "").strip()]
+    if not rows:
+        return "No matching policy passage was retrieved. Consult the official university catalog."
+    query = question.strip()
+    terms = _policy_terms(query)
+    if not terms:
+        return "The policy search was too broad to verify a specific rule. Please specify a policy topic."
+    ranked = sorted(enumerate(rows), key=lambda x: (-_policy_relevance(x[1], terms), x[0]))
+    chosen = [row for _, row in ranked if _policy_relevance(row, terms) > 0][:2]
+    lines = []
+    for row in chosen:
+        excerpt = _policy_excerpt(str(row.get("text") or ""), query)
+        if not excerpt:
+            continue
+        source = _label(row.get("source"), "Unspecified source")
+        section = _label(row.get("section"), "Unspecified section")
+        lines.append(f"- {excerpt}\n  Source: {source}; Section: {section}; Passage {_label(row.get('passage_no'))}")
+    if not lines:
+        return ("The retrieved policy passages did not directly address the requested topic. "
+                "Please verify with the official catalog; no policy rule is inferred.")
+    return (f"Policy excerpts relevant to '{query}':\n" + "\n".join(lines)
+            + "\nThese are database excerpts, not verification of the current official policy.")
+
+
+def _format_program_requirements(data: Any, args: dict) -> str:
+    if not isinstance(data, dict):
+        return "Program requirement lookup returned an unexpected result."
+    if data.get("found") is False:
+        return str(data.get("message") or "That program is not listed in the database.")
+    if not isinstance(data.get("groups"), list):
+        return "Program groups were not available in the database response."
+    lines = [f"Program requirements for {_label(data.get('program'))}:"]
+    for group in data["groups"][:50]:
+        if not isinstance(group, dict):
+            continue
+        heading = _label(group.get("group"), "Requirement group")
+        if group.get("sub_group"):
+            heading += f" / {group['sub_group']}"
+        lines.append(f"\n{heading}")
+        if group.get("rule"):
+            lines.append(f"  Rule: {group['rule']}")
+        if group.get("group_credits") is not None:
+            lines.append(f"  Group credits: {group['group_credits']}")
+        for course in (group.get("courses") or [])[:80]:
+            if not isinstance(course, dict):
+                continue
+            code = _label(course.get("course_code"), "Unspecified")
+            title = _label(course.get("title"), "")
+            extra = []
+            if course.get("credits") is not None:
+                extra.append(f"credits: {course['credits']}")
+            if course.get("alternative_set") is not None:
+                extra.append(f"alternative set: {course['alternative_set']}")
+            lines.append("  - " + f"{code}: {title}".strip() +
+                         (" (" + "; ".join(extra) + ")" if extra else ""))
+    for rule in (data.get("rules") or [])[:30]:
+        if isinstance(rule, dict):
+            lines.append(f"Non-course rule — {_label(rule.get('topic'))}: {_label(rule.get('rule_text'))}")
+    lines.append("Follow each group's choice/alternative rules; not every listed course is individually mandatory.")
+    return "\n".join(lines)
+
+
+def _format_profile(data: Any) -> str:
+    if not isinstance(data, dict) or data.get("found") is False:
+        return "No student profile was found in the authorized mock records."
+    fullname = " ".join(str(data.get(k) or "").strip() for k in ("first_name", "last_name")).strip()
+    lines = [f"Academic profile: {fullname or 'Name not listed'}"]
+    fields = (
+        ("level", "Level"), ("status", "Academic status"),
+        ("entry_term", "Entry term"), ("class_standing", "Class standing"),
+        ("credits_earned", "Credits earned"),
+        ("credits_in_progress", "Credits in progress"),
+        ("credits_required", "Credits required"),
+        ("credits_remaining", "Credits remaining (credit-count estimate)")
+    )
+    for key, title in fields:
+        if data.get(key) is not None:
+            lines.append(f"- {title}: {data[key]}")
+    for program in data.get("programs") or []:
+        if not isinstance(program, dict):
+            continue
+        designation = _label(program.get("program_type"), "program")
+        name = _label(program.get("program"), "Unnamed program")
+        detail = f" ({program['program_detail']})" if program.get("program_detail") else ""
+        lines.append(f"- {designation}: {name}{detail}")
+    for key in ("semesters_note", "minor_note", "note"):
+        if data.get(key):
+            lines.append(str(data[key]))
+    lines.append("Credit totals alone do not establish graduation eligibility.")
+    return "\n".join(lines)
+
+
+def _format_eligibility(data: Any) -> str:
+    if not isinstance(data, dict):
+        return "Eligibility lookup returned an unexpected result."
+    code = _label(data.get("course_code"), "This course")
+    if data.get("found") is False:
+        return f"{code} was not found in the available course catalog."
+    status = _label(data.get("prerequisite_status"), "cannot_verify")
+    descriptions = {
+        "met": "The listed prerequisite options are met by completed or transfer records.",
+        "not_met": "The stored prerequisites are not yet met.",
+        "no_prerequisites": "The catalog lists no prerequisites.",
+        "met_if_taken_concurrently": "An option may be met by taking an allowed course concurrently; verify registration rules.",
+        "cannot_verify": "Eligibility cannot be confirmed from transcript data alone (e.g., permission, placement, or standing).",
+    }
+    lines = [f"Prerequisite check for {code}: {status}.", descriptions.get(status, "Check the catalog conditions.")]
+    for option in (data.get("options") or [])[:30]:
+        if not isinstance(option, dict):
+            continue
+        pieces = []
+        for req in option.get("all_of") or []:
+            if not isinstance(req, dict):
+                continue
+            label = _label(req.get("course") or req.get("condition"), "Condition")
+            st = _label(req.get("student_status"), "not verified")
+            met = req.get("met")
+            state = "met" if met is True else ("not met" if met is False else "requires verification")
+            conc = "; concurrent allowed" if req.get("may_be_taken_concurrently") else ""
+            pieces.append(f"{label} [{state}; student status: {st}{conc}]")
+        lines.append("- Option " + str(option.get("option", "?")) + ": " + (" AND ".join(pieces) if pieces else "No items listed"))
+    if data.get("corequisites"):
+        lines.append("Corequisite entries: " + "; ".join(
+            f"{_label(x.get('course'))} ({_label(x.get('student_status'))})"
+            for x in data["corequisites"] if isinstance(x, dict)
+        ))
+    if data.get("already_passed"):
+        lines.append("The student has an existing completed or transfer record for the target course.")
+    lines.append("This checks recorded prerequisites, not registration clearance or seat availability.")
+    return "\n".join(lines)
+
+
+def _requirement_filter(question: str) -> set[str] | None:
+    q = question.casefold()
+    if re.search(r"\b(not taken|haven't taken|have not taken|never taken)\b", q):
+        return {"not_taken"}
+    if re.search(r"\b(in progress|currently taking)\b", q):
+        return {"in_progress"}
+    if re.search(r"\b(not completed|remaining|outstanding|still need|left to complete)\b", q):
+        return {"not_taken", "not_passed", "in_progress"}
+    return None
+
+
+def _format_my_requirements(data: Any, question: str) -> tuple[str, list[str]]:
+    if not isinstance(data, dict) or not isinstance(data.get("programs"), list):
+        return "Student degree requirements returned an unexpected result.", []
+    statuses = _requirement_filter(question)
+    heading = ("Degree requirement groups with matching course statuses:" if statuses else
+               "Degree requirement records from the authorized mock student profile:")
+    lines = [heading]
+    shown_codes: set[str] = set()
+    group_count = 0
+    for program in data["programs"]:
+        if not isinstance(program, dict):
+            continue
+        program_lines = []
+        for group in program.get("groups") or []:
+            if not isinstance(group, dict):
+                continue
+            rows = [c for c in group.get("courses") or [] if isinstance(c, dict)]
+            if statuses is not None:
+                rows = [c for c in rows if str(c.get("status") or "not_taken") in statuses]
+            if not rows:
+                continue
+            group_count += 1
+            title = _label(group.get("group"), "Requirement group")
+            if group.get("sub_group"):
+                title += " / " + str(group["sub_group"])
+            program_lines.append(f"- {title} ({len(rows)} matching course record(s))")
+            if group.get("rule"):
+                program_lines.append(f"  Rule: {group['rule']}")
+            # Cap the displayed entries, but use all matching records for course codes.
+            for course in rows:
+                shown_codes.update(_extract_codes({"course_code": course.get("course_code")}))
+            for course in rows[:12]:
+                code = _label(course.get("course_code"), "Unknown")
+                state = _label(course.get("status"), "not_taken")
+                alt = f"; alternative set: {course['alternative_set']}" if course.get("alternative_set") else ""
+                program_lines.append(f"  - {code}: {_label(course.get('title'), '')} — {state}{alt}")
+            if len(rows) > 12:
+                program_lines.append(f"  ... and {len(rows) - 12} more matching entries")
+        if program_lines:
+            lines.append(f"\nProgram: {_label(program.get('program'))}")
+            lines.extend(program_lines)
+    if not group_count:
+        lines.append("No matching course rows are listed in the returned requirement groups.")
+    lines.append("Course-record statuses do not certify outstanding degree requirements: alternatives and choose-one rules may apply.")
+    if any(str(p.get("program", "")).startswith("General Education") for p in data["programs"] if isinstance(p, dict)):
+        lines.append("General Education results include only courses already taken; absent rows do not prove requirements are satisfied.")
+    return "\n".join(lines), sorted(shown_codes)
+
+
+def _format_prerequisites(item: dict) -> str:
+    code = _label(item.get("course_code"), "Course")
+    groups = []
+    for option in item.get("prerequisites") or []:
+        if not isinstance(option, dict):
+            continue
+        entries = []
+        for req in option.get("all_of") or []:
+            if isinstance(req, dict):
+                name = req.get("course") or req.get("condition")
+                if name:
+                    entries.append(str(name) + (" (may be concurrent)" if req.get("may_be_taken_concurrently") else ""))
+        if entries:
+            groups.append(" AND ".join(entries))
+    lines = [f"Prerequisites for {code}: " + (" OR ".join(groups) if groups else "none listed")]
+    for key, label in (("corequisites", "Corequisites"), ("pre_or_corequisites", "Pre-or-corequisites")):
+        opts = []
+        for option in item.get(key) or []:
+            if isinstance(option, dict):
+                entries = [str(req.get("course") or req.get("condition")) for req in option.get("all_of") or [] if isinstance(req, dict) and (req.get("course") or req.get("condition"))]
+                if entries:
+                    opts.append(" AND ".join(entries))
+        if opts:
+            lines.append(f"{label}: " + " OR ".join(opts))
+    lines.append("ALL items in an option are required; ANY one option may satisfy a requirement type.")
+    return "\n".join(lines)
+
+
+def _render_result(name: str, item: Any, args: dict, question: str) -> tuple[str, list[str] | None]:
+    if name == "get_calendar_dates":
+        return _format_calendar(item, question, args), None
+    if name == "search_courses":
+        return _format_search_courses(item, args), None
+    if name == "find_sections":
+        return _format_sections(item, args), None
+    if name == "search_policy":
+        return _format_policy(item, args, question), []
+    if name == "get_program_requirements":
+        return _format_program_requirements(item, args), None
+    if name == "get_my_profile":
+        return _format_profile(item), []
+    if name == "check_eligibility":
+        return _format_eligibility(item), None
+    if name == "get_my_requirements":
+        return _format_my_requirements(item, question)
+    if name == "get_my_courses":
+        status = _requested_course_status(question)
+        return _format_transcript(item, status)
+    if name == "get_prerequisites" and isinstance(item, dict):
+        return _format_prerequisites(item), None
+    if name == "get_course" and isinstance(item, dict):
+        code = _label(item.get("course_code"), "Course")
+        if item.get("found") is False:
+            return f"{code} was not found in the available catalog.", []
+        lines = [f"{code}: {_label(item.get('title'))}"]
+        for key, label in (("credits", "Credits"), ("level", "Level"), ("description", "Description")):
+            if item.get(key) is not None:
+                lines.append(f"{label}: {str(item[key])[:1200]}")
+        return "\n".join(lines), [code]
+    return "The returned database record could not be formatted safely.", []
+
+def _evidence_fallback(evidence: list[tuple[str, Any, dict]], question: str = "") -> str:
+    if not evidence:
+        return "No verified database information was retrieved."
+    name, item, args = evidence[-1]
+    return _render_result(name, item, args, question)[0]
+
+
+def _output(answer: str, codes, tools: list[str], note: str) -> dict:
+    return {"answer": answer, "courses": sorted(set(codes)),
+            "tools_used": tools, "data_note": note}
+
+
+def _python_tool_fallback(question: str, authenticated: bool) -> tuple[str, dict] | None:
+    """Conservative tool selector, used ONLY after Qwen's tool-call retries fail.
+
+    Match entire, approved question templates instead of matching isolated words.
+    Unsupported, compound, date-filtered, and ambiguous requests fail closed.
+    This function only proposes an authorized tool; it does not access records.
+    """
+    if not authenticated or not isinstance(question, str):
+        return None
+
+    # Normalize harmless punctuation and spacing. Do not discard meaningful
+    # words: a request with extra conditions must NOT match a simple template.
+    q = question.casefold().strip()
+    q = re.sub(r"[?!.]+$", "", q).strip()
+    q = " ".join(q.split())
+
+    # Explicit guardrails even if new templates are added in the future.
+    if re.search(
+        r"\b(prerequisites?|corequisites?|eligible|eligibility|requirements?|"
+        r"graduat(?:e|ion|ing)|degree|program|gpa|grades?|credits?|"
+        r"transfer|withdraw|calendar|schedule|sections?|"
+        r"fall|spring|summer|winter|semester|term|"
+        r"before|after|since|during|between|"
+        r"another|other student|someone else|"
+        r"and|also|plus|as well as)\b|\b(?:19|20)\d{2}\b",
+        q,
+    ):
+        return None
+
+    # The complete question must match, so phrases such as
+    # "completed courses for CSC 343 prerequisites" cannot trigger fallback.
+    completed_templates = (
+        r"what courses have i (?:completed|finished|passed|taken)",
+        r"which courses have i (?:completed|finished|passed|taken)",
+        r"(?:show|list)(?: me)? my completed courses",
+        r"(?:show|list)(?: me)? the courses i have (?:completed|finished|passed)",
+    )
+    if any(re.fullmatch(pattern, q) for pattern in completed_templates):
+        return "get_my_courses", {"status": "completed"}
+
+    ongoing_templates = (
+        r"(?:what|which) courses am i currently taking",
+        r"(?:what|which) courses am i taking now",
+        r"(?:what|which) courses am i enrolled in",
+        r"(?:show|list)(?: me)? my in.progress courses",
+        r"(?:show|list)(?: me)? the courses i am currently taking",
+    )
+    if any(re.fullmatch(pattern, q) for pattern in ongoing_templates):
+        return "get_my_courses", {"status": "in_progress"}
+
+    profile_templates = (
+        r"(?:what is|what's|show(?: me)?|display) my (?:academic|student) profile",
+        r"(?:what is|what's) my class standing",
+        r"(?:what is|what's) my academic status",
+    )
+    if any(re.fullmatch(pattern, q) for pattern in profile_templates):
+        return "get_my_profile", {}
+
+    return None
+
+
+def ask(question: str, banner_id: str | None = None) -> dict:
+    """For a mock student, return answer/courses/tools_used/data_note.
+
+    Production must pass a VERIFIED student identity from university SSO.
+    A mock Banner ID provided here is NOT real authentication.
+    """
+    if not isinstance(question, str) or not question.strip():
+        return _output("Please enter a question.", [], [], "No lookup performed.")
+    
+    # ============================================================
+    # PUBLIC SESSION PRIVACY PROTECTION
+    # Block requests for personal academic records before Qwen3
+    # or PostgreSQL is contacted.
+    # ============================================================
+
+    if banner_id is None:
+        q = question.casefold()
+
+        personal = bool(
+            re.search(r"\b(my|mine|i|me)\b", q)
+        )
+
+        private = bool(
+            re.search(
+                r"\b("
+                r"transcript|grades?|gpa|"
+                r"academic profile|academic standing|class standing|"
+                r"earned credits|completed courses|"
+                r"courses i have taken|degree progress|"
+                r"my requirements|am i eligible"
+                r")\b",
+                q
+            )
+        )
+
+        # Recognize personal completed/in-progress course requests.
+        # Examples:
+        # "What courses have I completed?"
+        # "Which courses am I currently taking?"
+        course_status_request = (
+            _requested_course_status(question) is not None
+        )
+
+        if (personal and private) or course_status_request:
+            return _output(
+                "Please log in to access your personal "
+                "academic transcript, grades, and completed courses.",
+                [],
+                [],
+                "Student authentication required. "
+                "No private records accessed."
+            )
+
+    if len(question) > 2000:
+        return _output("Please shorten your question.", [], [], "No lookup performed.")
+    if banner_id is not None and not re.fullmatch(r"MOCK\d{4}", str(banner_id).upper().strip()):
+        return _output("Only mock student IDs are allowed in this demo.", [], [], "No student record accessed.")
+
+    # Mock login context is only for a single student; don't provide someone else's records.
+    other_ids = set(re.findall(r"\bMOCK\d{4}\b", question.upper()))
+    if other_ids and (not banner_id or other_ids - {str(banner_id).upper().strip()}):
+        if re.search(r"\b(grades?|transcript|profile|courses? completed|student records?)\b", question.lower()):
+            return _output("I can only access the currently authenticated student's records.",
+                           [], [], "No other student's private data was accessed.")
+
+    conn = None
+    executed: list[str] = []
+    codes: set[str] = set()
+    evidence: list[tuple[str, Any, dict]] = []
+    failures: list[str] = []
+    status = _requested_course_status(question) if banner_id else None
+    try:
+        general_tools, login = _db_module()
+        advisor = login(str(banner_id).upper().strip()) if banner_id else general_tools()
+        if advisor is None:
+            return _output("Mock student not found.", [], [], "No student record accessed.")
+        conn = advisor.conn
+        names = GENERAL_NAMES | (STUDENT_NAMES if banner_id else set())
+        registry = {name: getattr(advisor, name) for name in names}
+        specs = TOOLS_GENERAL + (TOOLS_STUDENT if banner_id else [])
+        system = (PROMPT + "\nAlways select a database tool for requested academic facts. "
+                  "For topic searches select search_courses. For schedules select find_sections. "
+                  "For personal eligibility (have I met prerequisites) use check_eligibility, "
+                  "NOT get_prerequisites. For graduation status use get_my_requirements. "
+                  "For policy answers use search_policy; for my profile use get_my_profile. "
+                  "For withdrawal deadlines select get_calendar_dates with keyword='withdraw', "
+                  "term, calendar and part_of_term. If tool arguments are rejected, correct and retry. "
+                  "For last-day-of-classes questions use get_calendar_dates with term, calendar, part_of_term "
+                  "and keyword='Last Day of Classes'. For first-day-of-classes questions use a relevant keyword such as first day. "
+                  "and provide term, calendar, part_of_term. "
+                  "For policies use a specific search phrase based on the user's topic (e.g., 'transfer credit' "
+                  "for transfers from another college). Avoid generic 'credit' searches. "
+                  "Only report facts found in tool results. No course recommendations.")
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": question.strip()}]
+        no_tool_retries = 0
+        for _ in range(7):
+            reply = _call_ollama(messages, specs)
+            calls = reply.get("tool_calls") or []
+            if not isinstance(calls, list):
+                calls = []
+
+            if not calls:
+                if not evidence and no_tool_retries < 2:
+                    no_tool_retries += 1
+                    messages.append({"role": "assistant", "content": str(reply.get("content") or "")})
+                    messages.append({"role": "user", "content": (
+                        "No verified lookup has occurred. Choose and CALL an appropriate available "
+                        "database tool with correct arguments. Do not answer from model knowledge.")})
+                    continue
+                if not evidence:
+                    # Qwen had two retries. Python can now use a very small,
+                    # explicit fallback for unambiguous authenticated requests.
+                    fallback = _python_tool_fallback(
+                        question, authenticated=banner_id is not None
+                    )
+                    if fallback is not None:
+                        tool_name, proposed_args = fallback
+                        # Use exactly the registry available to this session;
+                        # no direct DB access and no public-to-private escalation.
+                        if tool_name in registry:
+                            try:
+                                tool_args = _validate_args(
+                                    registry[tool_name], proposed_args
+                                )
+                                db_result = registry[tool_name](**tool_args)
+                                if isinstance(db_result, dict) and db_result.get("error"):
+                                    raise RuntimeError(str(db_result["error"]))
+                                # Reuse the same formatting rules as regular calls.
+                                answer, relevant_codes = _render_result(
+                                    tool_name, db_result, tool_args, question
+                                )
+                                if relevant_codes is None:
+                                    relevant_codes = sorted(_extract_codes(db_result))
+                                return _output(
+                                    answer,
+                                    relevant_codes,
+                                    [tool_name],
+                                    "Python fallback after Qwen tool-selection failure; "
+                                    "based on authorized mock PostgreSQL records.",
+                                )
+                            except Exception as exc:
+                                failures.append(
+                                    f"Python fallback failed: {type(exc).__name__}: {exc}"
+                                )
+
+                    note = "No successful database lookup was performed."
+                    if failures:
+                        note += " Tool validation/execution issue: " + failures[-1][:160]
+                    else:
+                        note += (" Qwen did not select an executable database tool "
+                                 "and no approved fallback was available.")
+                    return _output("I could not complete a verified database lookup.", [], [], note)
+
+                last_name, last_result, last_args = evidence[-1]
+                answer, relevant_codes = _render_result(last_name, last_result, last_args, question)
+                if relevant_codes is not None:
+                    codes = set(relevant_codes)
+                return _output(answer, codes, executed, "Based on PostgreSQL tool results (mock data).")
+
+            messages.append({"role": "assistant", "content": reply.get("content") or "", "tool_calls": calls})
+            had_error = False
+            for call in calls:
+                fn_call = call.get("function") or {} if isinstance(call, dict) else {}
+                name = fn_call.get("name", "")
+                args: dict = {}
+                if name not in registry:
+                    result = {"error": "Tool unavailable for this student session."}
+                    had_error = True
+                    failures.append(result["error"])
+                else:
+                    try:
+                        args = _validate_args(registry[name], fn_call.get("arguments", {}))
+                        if name == "get_calendar_dates":
+                            if not all(args.get(key) for key in ("term", "calendar", "part_of_term")):
+                                raise ValueError("Calendar needs term, calendar, part_of_term")
+                            if "withdraw" in question.lower() and "withdraw" not in str(args.get("keyword", "")).lower():
+                                raise ValueError("For withdrawal question include keyword='withdraw'")
+                        # Eligibility asks whether THIS student has satisfied
+                        # prerequisites; generic prerequisite lookup is insufficient.
+                        if (name == "get_prerequisites" and banner_id and
+                                re.search(r"\b(have i|am i|can i|eligible|do i meet|did i meet)\b", question.lower())):
+                            raise ValueError(
+                                "Personal prerequisite eligibility requires check_eligibility, "
+                                "not get_prerequisites. Choose the student-bound tool."
+                            )
+                        if name == "get_my_courses" and status:
+                            args["status"] = status
+                        result = registry[name](**args)
+                        if isinstance(result, dict) and result.get("error"):
+                            raise RuntimeError(str(result["error"]))
+                        executed.append(name)
+                        evidence.append((name, result, args))
+                        codes.update(_extract_codes(result))
+                        if name == "get_my_courses":
+                            answer, rows_codes = _format_transcript(result, status)
+                            return _output(answer, rows_codes, executed, "Based on this mock student's database records.")
+                    except Exception as exc:
+                        result = {"error": f"{type(exc).__name__}: {exc}"}
+                        failures.append(result["error"])
+                        had_error = True
+                messages.append({"role": "tool", "tool_name": name, "content": json.dumps(result, ensure_ascii=False, default=str)[:25000]})
+            if had_error:
+                messages.append({"role": "user", "content": (
+                    "A tool call was rejected. Read the error, correct the tool arguments, "
+                    "and make another tool call. Do not guess facts.")})
+
+        if evidence:
+            name, item, args = evidence[-1]
+            answer, relevant_codes = _render_result(name, item, args, question)
+            if relevant_codes is not None:
+                codes = set(relevant_codes)
+            return _output(answer, codes, executed,
+                           "Tool-call limit reached; facts from retrieved database records.")
+        return _output("No verified database lookup could be completed.", [], [],
+                       "Tool-call limit reached. " + (failures[-1][:160] if failures else ""))
+    except Exception as exc:
+        return _output("Unable to connect to Ollama or PostgreSQL.", codes, executed,
+                       f"Technical error ({type(exc).__name__}): {str(exc)[:160]}")
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="UAIR local Qwen3 academic agent")
+    parser.add_argument("--banner-id", default=None, help="Mock ID e.g. MOCK0003")
+    args = parser.parse_args()
+    print(f"UAIR agent. Model: {MODEL}. Student: {args.banner_id or 'public-only'}")
+    print("Type 'quit' to exit.")
+    while True:
+        try:
+            question = input("Student> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            break
+        if question.lower() in ("quit", "exit"):
+            break
+        print(json.dumps(ask(question, args.banner_id), indent=2, ensure_ascii=False))
