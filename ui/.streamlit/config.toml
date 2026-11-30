@@ -1,0 +1,21 @@
+[theme]
+base = "light"
+primaryColor = "#E55200"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F4F5F7"
+textColor = "#1E1E1E"
+linkColor = "#C44600"
+borderColor = "#D9DCE1"
+baseRadius = "small"
+font = "Montserrat:https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap"
+headingFont = "Roboto Slab:https://fonts.googleapis.com/css2?family=Roboto+Slab:wght@500;700&display=swap"
+
+[client]
+toolbarMode = "minimal"
+showSidebarNavigation = false
+
+[server]
+headless = true
+
+[browser]
+gatherUsageStats = false
