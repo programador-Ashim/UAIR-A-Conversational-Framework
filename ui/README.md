@@ -1,11 +1,15 @@
 # Utica CS Course Chatbot: User Interface
 
-Student chat and admin dashboard (Streamlit), built on the team database in `../database`.
+Student chat and admin dashboard (Streamlit). Answers come from the Qwen3 agent in `../ai_agent` (Emmanuel and Suman),
+which uses the team database tools in `../database` (Ashim and Aryan).
 Owner: Shaurav Parajuli (UI development and case studies).
 
 ## Run it
-1. Start the database first (once): see `database/README.md`, or from the repo root `bash database/setup.sh`
-2. Install and start the UI:
+1. **Database** running and loaded (once): see `database/README.md`, or `bash database/setup.sh`
+   (Windows without Docker: install PostgreSQL 16 with password `utica`, then run `01_schema.sql`, `load.py --mock`, `02_views.sql`, `checks.py`).
+2. **Ollama** running with the model: `ollama pull qwen3:4b` (once), then keep the Ollama app open.
+   Skip this to use the rule-based backup engine only.
+3. **UI**:
 
 ```
 cd ui
@@ -21,7 +25,19 @@ On Windows, if `python` is not found, use `py` instead. Run from inside `ui/` so
 | Admin dashboard | http://localhost:8501/admin | `admin` / `admin` (prototype; change in `.streamlit/secrets.toml`) |
 
 Database connection defaults match `database/docker-compose.yml` (localhost:5432, postgres / utica, database utica).
-To change them, copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml` (this file is git-ignored).
+If your database uses another port (e.g. Docker on 5433), set it before starting: `$env:PGPORT="5433"` (PowerShell).
+
+## Answer engines
+
+| Engine | When it answers | Needs |
+|---|---|---|
+| **Qwen3 agent** (`ai_agent/agent.py`, `ask()`) | default, when Ollama is running and the model is pulled | Ollama + `qwen3:4b` |
+| **Rule-based backup** (`ui/rules_engine.py`) | Ollama not running, or the agent could not find a database tool for the question | nothing extra |
+
+Every answer shows which engine produced it, the database tools used and the agent's data note.
+Choose the engine with `UAIR_ENGINE` before starting the UI: `auto` (default), `agent` (Qwen3 only) or `rules` (backup only).
+Example (PowerShell): `$env:UAIR_ENGINE="rules"`. The model and Ollama address come from `OLLAMA_MODEL` and `OLLAMA_URL`.
+The admin dashboard (Data checks tab) shows which engine is active.
 
 ## Privacy rules (built in)
 - Chats live only in the browser session (`st.session_state`). They are never written to a file or the database.
@@ -33,25 +49,24 @@ To change them, copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.to
 ## How the parts connect
 
 ```
-views/chat.py  ->  agent_bridge.get_answer(question, history, t)  ->  database/tools.py  ->  PostgreSQL
-                    (t = tools.login(banner_id), already bound to the student)
+views/chat.py -> agent_bridge.get_answer(question, history, t)
+                   |-> ai_agent/agent.py  ask(question, banner_id)  -> Qwen3 (Ollama) picks a tool -> database/tools.py -> PostgreSQL
+                   |-> ui/rules_engine.py (backup)                   ----------------------------> database/tools.py -> PostgreSQL
 ```
+
+The Banner ID passed to the agent is the signed-in session's ID (`t.banner_id`), never text typed in the chat.
+The agent answers one question at a time, so the bridge rewrites short follow-ups ("what about CSC 425?") using the previous question.
 
 | File | What it does |
 |---|---|
 | `app.py` | routes: `/` sign-in or chat, `/admin` dashboard (hidden navigation) |
 | `views/login.py` | Banner ID sign-in, mock student list |
-| `views/chat.py` | chat, student card (credits, standing, program), sources, confidence, adviser notices, follow-ups |
-| `views/admin.py` | admin sign-in, read-only dashboard: counts, charts, course and section browser, data checks |
-| `agent_bridge.py` | **the one function the agent team replaces** (`get_answer`); for now a rule-based stand-in that calls the database tools |
-| `db.py` | the only file that connects to PostgreSQL; imports `database/tools.py` |
+| `views/chat.py` | chat, student card (credits, standing, program), engine badge, sources, confidence, adviser notices, follow-ups |
+| `views/admin.py` | admin sign-in, read-only dashboard: counts, charts, course and section browser, data checks, engine status |
+| `agent_bridge.py` | loads `ai_agent/agent.py`, picks the engine, converts the agent result for the chat screen |
+| `rules_engine.py` | rule-based backup engine that calls the database tools directly |
+| `db.py` | the only UI file that connects to PostgreSQL; imports `database/tools.py` |
 | `theme.py`, `.streamlit/config.toml` | Utica look: orange #E55200, Roboto Slab headings, top bar |
-
-## For the LLM / agent team
-Replace the body of `get_answer()` in `agent_bridge.py`. Keep the inputs (`question`, `history`, `t`) and return the same dict:
-`text`, `sources` (title, kind), `confidence` (high / medium / low), `needs_advisor`, `advisor_note`, `follow_ups`, `tools_used`.
-The chat screen shows every field, so nothing else in the UI needs to change. Rules from `database/TOOLS.md` still apply
-(facts only, policy quotes only from `search_policy`, "no section listed" is not "not offered").
 
 ## Logo
 Optional: save the official logo as `ui/assets/utica-logo.svg` (see `assets/README.md`); otherwise a text wordmark is shown.

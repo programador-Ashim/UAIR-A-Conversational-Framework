@@ -882,6 +882,11 @@ def ask(question: str, banner_id: str | None = None) -> dict:
                         if name == "get_my_courses":
                             answer, rows_codes = _format_transcript(result, status)
                             return _output(answer, rows_codes, executed, "Based on this mock student's database records.")
+                                                # Every tool result is formatted by Python (_render_result), so a second
+                        # Qwen round only adds time. Return right after the first successful lookup.
+                        answer, rel = _render_result(name, result, args, question)
+                        return _output(answer, rel if rel is not None else sorted(codes), executed,
+                                       "Based on PostgreSQL tool results (mock data).")
                     except Exception as exc:
                         result = {"error": f"{type(exc).__name__}: {exc}"}
                         failures.append(result["error"])

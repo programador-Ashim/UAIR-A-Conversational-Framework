@@ -120,6 +120,10 @@ with tab3:
     st.dataframe(pd.DataFrame(out), hide_index=True, use_container_width=True, height=460)
 
 with tab4:
+    from agent_bridge import engine_label, ENGINE, MODEL
+    eng, eng_status = engine_label()
+    (st.success if eng.startswith("Qwen") else st.warning)(
+        f"**Answer engine:** {eng} - {eng_status}. Mode `UAIR_ENGINE={ENGINE}`, model `{MODEL}`.", icon=":material/smart_toy:")
     checks = [
         ("Sections whose course is missing from courses", "SELECT count(*) AS n FROM sections s LEFT JOIN courses c USING(course_code) WHERE c.course_code IS NULL"),
         ("Prerequisite rows pointing to unknown courses", "SELECT count(*) AS n FROM course_requirements r LEFT JOIN courses c ON c.course_code=r.required_course WHERE r.required_course IS NOT NULL AND c.course_code IS NULL"),
