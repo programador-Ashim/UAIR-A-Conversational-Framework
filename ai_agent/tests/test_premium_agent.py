@@ -1,13 +1,13 @@
 """Offline regression tests for UAIR's Qwen-first, conservative Python fallback.
 
 Run from repository root:
-    python -m unittest discover -s agent/tests -p 'test_*.py' -v
+    python -m unittest discover -s ai_agent/tests -p 'test_*.py' -v
 No live Ollama or PostgreSQL needed.
 """
 import unittest
 from unittest.mock import patch
 
-from agent.agent import (
+from ai_agent.agent import (
     ask,
     _format_transcript,
     _requested_course_status,
@@ -74,8 +74,8 @@ class PremiumTests(unittest.TestCase):
         advisor = FakeAdvisor()
         if reply is None:
             reply = {"role": "assistant", "content": "No tool selected"}
-        with patch("agent.agent._db_module", return_value=(lambda: advisor, lambda bid: advisor)), \
-             patch("agent.agent._call_ollama", return_value=reply) as mocked_llm:
+        with patch("ai_agent.agent._db_module", return_value=(lambda: advisor, lambda bid: advisor)), \
+             patch("ai_agent.agent._call_ollama", return_value=reply) as mocked_llm:
             result = ask(question, banner_id)
         return result, advisor, mocked_llm.call_count
 

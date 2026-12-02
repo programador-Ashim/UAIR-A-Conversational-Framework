@@ -1,6 +1,6 @@
 """UAIR academic assistant: Qwen3 chooses tools; Python executes approved DB tools.
 
-Run from repository root: python -m agent.agent --banner-id MOCK0003
+Run from repository root: python -m ai_agent.agent --banner-id MOCK0003
 Mock student IDs are for demonstrations ONLY, not real authentication.
 """
 from __future__ import annotations

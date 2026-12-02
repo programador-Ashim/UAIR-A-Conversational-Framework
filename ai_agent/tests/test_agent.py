@@ -1,7 +1,7 @@
 
 import unittest
 
-from agent.agent import (
+from ai_agent.agent import (
     _output,
     _policy_terms,
     _format_calendar,
