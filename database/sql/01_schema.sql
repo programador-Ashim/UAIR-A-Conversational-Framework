@@ -6,6 +6,16 @@ CREATE TABLE programs (
   program_name text PRIMARY KEY
 );
 
+-- ---- faculty contacts ----
+CREATE TABLE contacts (
+  faculty_id          text PRIMARY KEY,
+  faculty_name        text NOT NULL,
+  faculty_contact_no  text NOT NULL,
+  email_address       text NOT NULL UNIQUE
+);
+
+CREATE INDEX ON contacts(faculty_name);
+
 CREATE TABLE subject_codes (
   subject_name text PRIMARY KEY,
   code_prefix  text NOT NULL,
