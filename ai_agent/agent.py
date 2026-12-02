@@ -23,6 +23,19 @@ MODEL = os.getenv("OLLAMA_MODEL", "qwen3:4b")
 PROMPT_PATH = Path(__file__).with_name("system_prompt.txt")
 PROMPT = PROMPT_PATH.read_text(encoding="utf-8") if PROMPT_PATH.exists() else ""
 
+# Optional Clef-flash router (off unless UAIR_ROUTER=clef). The UI loads this file by path, not as a
+# package, so fall back to importing the router from this file's folder.
+try:
+    from . import clef_router
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import clef_router
+
+OUT_OF_SCOPE_ANSWER = ("I can help with Utica University Computer Science courses, class schedules, academic "
+                       "deadlines, policies, degree requirements and your academic record. I can't help with "
+                       "that question.")
+LOGIN_ANSWER = "Please log in to access your personal academic transcript, grades, and completed courses."
+
 
 def _spec(name: str, description: str, properties: dict, required=()):
     return {"type": "function", "function": {"name": name, "description": description,
@@ -691,7 +704,20 @@ def ask(question: str, banner_id: str | None = None) -> dict:
 
     Production must pass a VERIFIED student identity from university SSO.
     A mock Banner ID provided here is NOT real authentication.
+
+    With UAIR_ROUTER=clef, Clef-flash picks the tool first (see clef_router.py); the router's
+    decision is added to data_note. The returned keys are unchanged.
     """
+    decision = None
+    if clef_router.enabled() and isinstance(question, str) and question.strip() and len(question) <= 2000:
+        decision = clef_router.route(question.strip(), authenticated=banner_id is not None)
+    result = _ask(question, banner_id, decision)
+    if decision:
+        result["data_note"] = f"{result['data_note']} {clef_router.describe(decision)}".strip()
+    return result
+
+
+def _ask(question: str, banner_id: str | None = None, decision: dict | None = None) -> dict:
     if not isinstance(question, str) or not question.strip():
         return _output("Please enter a question.", [], [], "No lookup performed.")
     
@@ -751,6 +777,15 @@ def ask(question: str, banner_id: str | None = None) -> dict:
             return _output("I can only access the currently authenticated student's records.",
                            [], [], "No other student's private data was accessed.")
 
+    # A confident router decision can end the request before any database or Qwen call.
+    routed = None
+    if decision and decision.get("route") and decision["confidence"] >= clef_router.min_confidence():
+        routed = decision["route"]
+        if routed == clef_router.OUT_OF_SCOPE:
+            return _output(OUT_OF_SCOPE_ANSWER, [], [], "Out of scope; no lookup performed.")
+        if routed == clef_router.NEEDS_LOGIN:
+            return _output(LOGIN_ANSWER, [], [], "Student authentication required. No private records accessed.")
+
     conn = None
     executed: list[str] = []
     codes: set[str] = set()
@@ -779,6 +814,20 @@ def ask(question: str, banner_id: str | None = None) -> dict:
                   "For policies use a specific search phrase based on the user's topic (e.g., 'transfer credit' "
                   "for transfers from another college). Avoid generic 'credit' searches. "
                   "Only report facts found in tool results. No course recommendations.")
+        all_specs = specs
+        if routed in registry:
+            spec = next(s for s in specs if s["function"]["name"] == routed)
+            if not spec["function"]["parameters"]["properties"]:
+                # get_my_profile / get_my_requirements take no arguments: run them without Qwen.
+                result = registry[routed]()
+                if isinstance(result, dict) and result.get("error"):
+                    raise RuntimeError(str(result["error"]))
+                answer, rel = _render_result(routed, result, {}, question)
+                return _output(answer, rel if rel is not None else sorted(_extract_codes(result)), [routed],
+                               "Based on PostgreSQL tool results (mock data).")
+            # Qwen only fills in the arguments for the tool the router picked.
+            specs = [spec]
+            system += f"\nThe request router selected the tool {routed}. Call {routed} with correct arguments."
         messages = [{"role": "system", "content": system}, {"role": "user", "content": question.strip()}]
         no_tool_retries = 0
         for _ in range(7):
@@ -893,6 +942,7 @@ def ask(question: str, banner_id: str | None = None) -> dict:
                         had_error = True
                 messages.append({"role": "tool", "tool_name": name, "content": json.dumps(result, ensure_ascii=False, default=str)[:25000]})
             if had_error:
+                specs = all_specs   # the router's tool was rejected: let Qwen choose among all tools again
                 messages.append({"role": "user", "content": (
                     "A tool call was rejected. Read the error, correct the tool arguments, "
                     "and make another tool call. Do not guess facts.")})

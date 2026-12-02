@@ -1,0 +1,6 @@
+# Jetstream2 override: publish PostgreSQL on 127.0.0.1 only.
+# Docker writes its own iptables rules and ignores ufw, so "5432:5432" would be open to the internet.
+# Used by start.sh through COMPOSE_FILE=docker-compose.yml:../deploy/jetstream2/db.localhost.yml
+services:
+  db:
+    ports: !override ["127.0.0.1:5432:5432"]

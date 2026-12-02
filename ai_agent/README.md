@@ -298,3 +298,16 @@ Use your actual branch name if different. Open a pull request targeting `main`. 
 ## Verification status
 
 The folder layout and Python syntax were checked during packaging. The agent's retrieval logic is unchanged. A live PostgreSQL/Ollama integration run and the existing team's Streamlit integration still need to be verified on a configured machine. Compare retrieved answers with database records before reporting accuracy.
+
+## Optional: Clef-flash router (UAIR_ROUTER=clef)
+
+`ai_agent/clef_router.py` asks Cloudflare's open-source Clef-flash decision model (Apache-2.0, served with
+SGLang) which tool answers the question before Qwen3 runs. The router is off unless `UAIR_ROUTER=clef`.
+- confident out of scope: polite reply, no database or Qwen call
+- confident personal question with nobody signed in: ask the student to log in
+- confident tool: Qwen3 sees only that tool and fills in its arguments (tools with no arguments run directly)
+- unsure (below `CLEF_MIN_CONFIDENCE`, default 0.6), unreachable or off: unchanged, Qwen3 chooses among all tools
+
+`ask()` still returns the same four keys. `data_note` gains a line saying what the router did.
+Tests: `ai_agent/tests/test_clef_router.py`. Accuracy comparison: `python -m ai_agent.eval.compare_routing`.
+Hosting on Jetstream2: `deploy/jetstream2/README.md`.

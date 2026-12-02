@@ -1,0 +1,86 @@
+# Running UAIR on Jetstream2
+
+This moves the chatbot from our laptops to one Jetstream2 GPU instance:
+
+| Part | Where it runs | Port |
+|---|---|---|
+| PostgreSQL + pgvector | Docker container `utica_db` | 127.0.0.1:5432 |
+| Clef-flash router (optional) | Docker container `uair_clef` (SGLang) | 127.0.0.1:30000 |
+| Qwen3 4B | Ollama system service | 127.0.0.1:11434 |
+| Streamlit chat | Python virtual environment | 127.0.0.1:8501 |
+
+Every service listens on 127.0.0.1 only. Nothing is reachable from the internet. You open the chat
+through an SSH tunnel.
+
+## 1. Pick the instance
+
+- **Flavor: g3.xl** (one A100 with 40 GB, 64 SU per hour). Clef-flash in bf16 needs about 18-20 GB and
+  Qwen3 4B about 4 GB. They fit together with room left for the KV cache.
+- g3.large (20 GB) is enough for Qwen alone (`UAIR_ROUTER=qwen`), but not for Clef and Qwen together.
+- Your ACCESS allocation must include **Jetstream2 GPU**. Without it the g3 flavors do not appear.
+- Image: the latest Ubuntu 24.04 featured image. Root disk: at least 80 GB (Docker images and model weights).
+- **Shelve the instance whenever no one is using it.** An active instance uses SUs even when idle.
+  For example, 40 hours of testing on a g3.xl is about 2,560 SU.
+
+## 2. One-time setup on the instance
+
+```bash
+git clone https://github.com/programador-Ashim/UAIR-A-Conversational-Framework.git UAIR
+cd UAIR && git checkout suman/clef-router-jetstream
+bash deploy/jetstream2/install.sh
+```
+
+The script checks the GPU and that Docker can see it, pulls `qwen3:4b`, creates `.venv`, pulls the
+SGLang image and copies `env.example` to `.env`. It stops and tells you what is missing: Docker group
+membership, the NVIDIA container toolkit or Ollama. Install Ollama from https://ollama.com/download/linux.
+
+## 3. Start and stop
+
+```bash
+bash deploy/jetstream2/start.sh     # database -> Clef -> Ollama -> Streamlit
+bash deploy/jetstream2/stop.sh      # then shelve the instance
+```
+
+On the first run, `start.sh` builds the database with `database/setup.sh` (mock students only).
+Clef starts before Ollama so that SGLang can reserve its share of GPU memory (`SGLANG_MEM_FRACTION`,
+default 0.6) and leave the rest for Qwen. Logs are in `deploy/jetstream2/logs/` and in
+`docker logs uair_clef`.
+
+From your laptop:
+
+```bash
+ssh -N -L 8501:127.0.0.1:8501 exouser@<instance-ip>
+```
+
+Then open http://localhost:8501.
+
+## 4. Settings (`deploy/jetstream2/.env`)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `UAIR_ROUTER` | `clef` | `clef` = Clef-flash picks the tool first. `qwen` = old behavior. |
+| `CLEF_MIN_CONFIDENCE` | `0.6` | Below this, Clef's choice is ignored and Qwen chooses. |
+| `SGLANG_MEM_FRACTION` | `0.6` | Share of GPU memory SGLang reserves. |
+| `OLLAMA_MODEL` | `qwen3:4b` | Any Ollama model with tool calling. |
+
+Never commit `.env`. It is in `.gitignore`.
+
+## 5. Security notes
+
+- Docker bypasses `ufw`. That is why `db.localhost.yml` changes the database port from `5432:5432`
+  to `127.0.0.1:5432:5432`, and why `start.sh` publishes Clef on `127.0.0.1:30000`.
+- Keep Ollama's default `127.0.0.1:11434`. Never set `OLLAMA_HOST=0.0.0.0`.
+- The database password `utica` is fine for mock data on localhost only. Change it before any real data is used.
+- Only mock students (MOCK0001-MOCK0010) are loaded. Real student records must never be put on the instance.
+
+## 6. Check that the router helps
+
+```bash
+source .venv/bin/activate
+python -m ai_agent.eval.compare_routing            # Qwen alone vs Qwen + Clef, 40 labeled questions
+python -m ai_agent.eval.compare_routing --clef-only  # router only, a few seconds
+```
+
+Results go to `ai_agent/eval/results/<timestamp>/`. Compare `accuracy` and `median_ms`. If Clef does
+worse on some question types, adjust the option descriptions in `ai_agent/clef_router.py` or raise
+`CLEF_MIN_CONFIDENCE`.
