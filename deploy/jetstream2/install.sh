@@ -26,6 +26,7 @@ if ! command -v ollama >/dev/null; then
 fi
 # Ollama's Linux service listens on 127.0.0.1:11434 by default. Do not set OLLAMA_HOST=0.0.0.0.
 ollama pull "${OLLAMA_MODEL:-qwen3:4b}"
+ollama pull "${UAIR_NATURAL_MODEL:-qwen3:4b-instruct}"     # rewords answers naturally (ai_agent/README.md)
 
 echo "== Python environment"
 sudo apt-get install -y python3-venv >/dev/null

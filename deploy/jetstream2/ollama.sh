@@ -17,6 +17,7 @@ cd "$(dirname "$0")"
 mkdir -p logs
 PIDFILE=logs/ollama.pid
 MODEL=${OLLAMA_MODEL:-qwen3:4b}
+NATURAL=${UAIR_NATURAL_MODEL:-qwen3:4b-instruct}
 PORT=${OLLAMA_PRIVATE_PORT:-11436}
 SYSTEM_BASE=http://127.0.0.1:11434
 PRIVATE_BASE=http://127.0.0.1:$PORT
@@ -54,6 +55,7 @@ wait_up() { for _ in $(seq 60); do curl -sf "$1/api/tags" >/dev/null && return 0
 
 # Load the model and report whether it landed on the GPU.
 warm() {
+  [ "${UAIR_NATURAL:-1}" = "0" ] || curl -s "$1/api/generate" -d "{\"model\":\"$NATURAL\",\"keep_alive\":\"30m\"}" >/dev/null
   curl -s "$1/api/generate" -d "{\"model\":\"$MODEL\",\"keep_alive\":\"30m\"}" >/dev/null
   local where; where=$(curl -s "$1/api/ps" | python3 -c "
 import json, sys
@@ -88,7 +90,10 @@ stop() {
   if private_running; then
     kill "$(cat "$PIDFILE")" && say "Private Ollama stopped"
   else
-    curl -s "$SYSTEM_BASE/api/generate" -d "{\"model\":\"$MODEL\",\"keep_alive\":0}" >/dev/null && say "Qwen unloaded"
+    for m in "$MODEL" "$NATURAL"; do
+      curl -s "$SYSTEM_BASE/api/generate" -d "{\"model\":\"$m\",\"keep_alive\":0}" >/dev/null
+    done
+    say "Qwen unloaded"
   fi
   rm -f "$PIDFILE"
 }

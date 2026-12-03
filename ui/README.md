@@ -7,7 +7,8 @@ Owner: Shaurav Parajuli (UI development and case studies).
 ## Run it
 1. **Database** running and loaded (once): see `database/README.md`, or `bash database/setup.sh`
    (Windows without Docker: install PostgreSQL 16 with password `utica`, then run `01_schema.sql`, `load.py --mock`, `02_views.sql`, `checks.py`).
-2. **Ollama** running with the model: `ollama pull qwen3:4b` (once), then keep the Ollama app open.
+2. **Ollama** running with the models: `ollama pull qwen3:4b` and `ollama pull qwen3:4b-instruct` (once; the
+   second one rewords answers naturally), then keep the Ollama app open.
    Skip this to use the rule-based backup engine only.
 3. **UI**:
 

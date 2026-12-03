@@ -79,6 +79,9 @@ def render(m, i):
         with st.expander(f"Sources ({len(m['sources'])})", icon=":material/link:"):
             for s in m["sources"]:
                 st.markdown(f"{KIND.get(s['kind'], '')} " + (f"[{s['title']}]({s['url']})" if s.get("url") else s["title"]))
+            if m.get("details"):
+                st.caption("Exact database result")
+                st.markdown(m["details"])
             if m.get("tools_used"):
                 st.caption("Database tools used: " + " · ".join(f"`{c}`" for c in m["tools_used"]))
             if m.get("data_note"):

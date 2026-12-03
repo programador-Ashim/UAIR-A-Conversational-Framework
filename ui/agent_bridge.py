@@ -5,7 +5,8 @@ Backup engine: rule-based engine                  (ui/rules_engine.py)
 
 The chat calls one function:  get_answer(question, history, t) -> dict
   t = database.tools.AdvisorTools bound to the signed-in student (t.banner_id is the identity passed to the agent).
-Returned dict: text, sources, confidence, needs_advisor, advisor_note, follow_ups, tools_used, engine, data_note.
+Returned dict: text, sources, confidence, needs_advisor, advisor_note, follow_ups, tools_used, engine, data_note,
+details (the exact database result when the agent reworded it into a natural reply, else "").
 
 Choose the engine with the environment variable UAIR_ENGINE:
   auto   (default) Qwen3 agent when Ollama is running and the model is pulled, otherwise the backup engine
@@ -152,8 +153,8 @@ def _from_agent(result, asked):
         if title not in seen:
             seen.add(title)
             sources.append({"title": title, "kind": kind})
-    if not tools and re.search(r"other student|authentication required|only mock student", note, re.I):
-        conf = "high"                  # a correct privacy refusal, not an uncertain answer
+    if not tools and re.search(r"other student|authentication required|only mock student|no lookup needed", note, re.I):
+        conf = "high"                  # a privacy refusal, greeting or off-topic reply, not an uncertain answer
     elif not tools:
         conf = "low"
     elif "fallback" in note.lower() or "limit reached" in note.lower():
@@ -161,14 +162,17 @@ def _from_agent(result, asked):
     else:
         conf = "high"
     text = result.get("answer", "")
+    details = result.get("details", "")          # the verified template answer when Qwen reworded it
+    checked = f"{text}\n{details}"
     advisor = next((ADVISOR[t] for t in tools if t in ADVISOR), None)
-    if "cannot_verify" in text or "cannot be verified" in text.lower():
+    if "cannot_verify" in checked or "cannot be verified" in checked.lower():
         advisor = "A placement test, permission or standing decides this - check with your adviser or the department."
     follow = next((FOLLOW[t] for t in tools if t in FOLLOW), ["What do I still need to graduate?", "What courses have I completed?"])
     rewritten = f"_Understood as: \"{asked}\"_\n\n" if asked else ""
     return {"text": rewritten + _markdown(text), "sources": sources, "confidence": conf,
             "needs_advisor": bool(advisor), "advisor_note": advisor or "", "follow_ups": follow[:3],
-            "tools_used": tools, "engine": AGENT_NAME, "data_note": note}
+            "tools_used": tools, "engine": AGENT_NAME, "data_note": note,
+            "details": _markdown(details) if details else ""}
 
 
 def _backup(question, history, t, reason):

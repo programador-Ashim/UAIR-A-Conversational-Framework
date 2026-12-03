@@ -259,6 +259,7 @@ For personalized queries, call `ask(question, banner_id=verified_banner_id)` onl
 | `courses` | Relevant course codes |
 | `tools_used` | Database tools called |
 | `data_note` | Additional data notes |
+| `details` | Only when the answer was reworded: the exact database result (template) it was checked against |
 
 The UI should render `answer` and can optionally display the other fields. The agent does not require the frontend to execute SQL. The example stores chat history for display; each `ask` call receives only the current question, not the entire conversation.
 
@@ -298,6 +299,29 @@ Use your actual branch name if different. Open a pull request targeting `main`. 
 ## Verification status
 
 The folder layout and Python syntax were checked during packaging. The agent's retrieval logic is unchanged. A live PostgreSQL/Ollama integration run and the existing team's Streamlit integration still need to be verified on a configured machine. Compare retrieved answers with database records before reporting accuracy.
+
+## Natural answers, greetings and off-topic questions
+
+- **Greetings, thanks, "what can you do":** Python answers these directly (`_small_talk`). There's no
+  database or Qwen call, so "hi" never opens a student's record.
+- **Off-topic questions** (pizza, weather, jokes): Qwen is offered one extra option, `not_about_academics`.
+  Choosing it returns a short "outside what I can help with" reply, with no database lookup.
+- **Natural answers:**
+  - Python still formats every tool result into a verified template.
+  - A second, non-thinking model (`UAIR_NATURAL_MODEL`, default `qwen3:4b-instruct`, Apache-2.0) rewords
+    that template into a short, friendly reply.
+  - Python then checks the reply: every course code, number, email, month, weekday and "Professor X" in it
+    must be in the template. Otherwise, or if the reply shows reasoning, the template is shown instead.
+  - Before rewording, ISO dates are spelled out in words (e.g. 2026-11-02 becomes Monday, November 2, 2026).
+  - The template is returned as `details`, and the UI shows it under Sources.
+  - Degree audits (`get_my_requirements`) are not reworded: their mix of all-required, choose-one and
+    concentration rules is easy for a 4B model to misstate.
+  - Policy answers get their catalog source added by Python.
+- **Why a second model:** `qwen3:4b` is the thinking-only 2507 release. It writes its reasoning before
+  every answer and ignores `think:false`, so it can't give a short reply quickly.
+- **Setup:** pull the second model once with `ollama pull qwen3:4b-instruct`. To turn rewording off, set
+  `UAIR_NATURAL=0`. If the model is missing, answers fall back to the template.
+- Tests: `ai_agent/tests/test_natural.py`.
 
 ## Optional: Clef-flash router (UAIR_ROUTER=clef)
 

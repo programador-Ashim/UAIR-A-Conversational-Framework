@@ -21,6 +21,9 @@ ROOT = Path(__file__).resolve().parents[1]
 DB_DIR = ROOT / "database"
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434/api/chat")
 MODEL = os.getenv("OLLAMA_MODEL", "qwen3:4b")
+# Model that rewords verified results into natural replies. qwen3:4b is the thinking-only 2507 release and
+# always writes its reasoning first, so a non-thinking model of the same size is used for this step.
+NATURAL_MODEL = os.getenv("UAIR_NATURAL_MODEL", "qwen3:4b-instruct")
 PROMPT_PATH = Path(__file__).with_name("system_prompt.txt")
 PROMPT = PROMPT_PATH.read_text(encoding="utf-8") if PROMPT_PATH.exists() else ""
 
@@ -32,10 +35,48 @@ except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import clef_router
 
-OUT_OF_SCOPE_ANSWER = ("I can help with Utica University Computer Science courses, class schedules, academic "
-                       "deadlines, policies, degree requirements and your academic record. I can't help with "
-                       "that question.")
+OUT_OF_SCOPE_ANSWER = ("Sorry, that's outside what I can help with. I'm the Utica University course advisor, so I "
+                       "can answer questions about Computer Science courses, class schedules, academic deadlines, "
+                       "policies, degree requirements and your academic record.")
 LOGIN_ANSWER = "Please log in to access your personal academic transcript, grades, and completed courses."
+
+# ------------------------------------------------------------------ greetings and off-topic questions
+# Greetings, thanks and "what can you do" are answered here, before any database or Qwen call, so "hi"
+# never opens a student's record. Off-topic questions are caught by Qwen through the NOT_ACADEMIC tool.
+HELP_TOPICS = ("Computer Science courses and prerequisites, class sections and instructors, academic calendar "
+               "dates and deadlines, university policies and degree requirements")
+_SMALL_TALK = [
+    (re.compile(r"(?:(?:hi|hello|hey|hiya|howdy|greetings|good (?:morning|afternoon|evening))(?: there)?"
+                r"(?: how are you(?: doing)?(?: today)?)?|how are you(?: doing)?(?: today)?|what's up|whats up)"),
+     "Hi! I'm doing well, thanks for asking. I can help with {topics}{personal}. What would you like to know?"),
+    (re.compile(r"(?:ok(?:ay)? |great |cool |perfect |awesome )?(?:thanks|thank you|thx|ty)(?: (?:so|very) much)?"
+                r"(?: for (?:the|your) help)?"),
+     "You're welcome! Ask me anytime about courses, schedules, deadlines or requirements."),
+    (re.compile(r"(?:ok(?:ay)? )?(?:bye|goodbye|see you|see ya)(?: later)?"),
+     "Goodbye, and good luck with your semester!"),
+    (re.compile(r"(?:help|what can you do|what can you help(?: me)? with|who are you|what are you|"
+                r"what do you do|how do(?:es)? (?:this|you) work)"),
+     "I'm the Utica University course advisor chat. I can help with {topics}{personal}. Try asking "
+     "\"What are the prerequisites for CSC 322?\" or \"When is the last day to withdraw this semester?\""),
+]
+NOT_ACADEMIC = "not_about_academics"
+NOT_ACADEMIC_SPEC = {"type": "function", "function": {
+    "name": NOT_ACADEMIC,
+    "description": ("Call this ONLY when the question has nothing to do with Utica University academics, for "
+                    "example food, weather, sports, movies, jokes, homework or coding help, or general knowledge. "
+                    "Never call it for questions about courses, prerequisites, class schedules, instructors, "
+                    "calendar dates, deadlines, policies, degree requirements or the student's own record."),
+    "parameters": {"type": "object", "properties": {}, "required": []}}}
+
+
+def _small_talk(question: str, signed_in: bool) -> str | None:
+    q = " ".join(re.sub(r"[^\w\s']", " ", question.casefold()).split())
+    for pattern, reply in _SMALL_TALK:
+        if pattern.fullmatch(q):
+            personal = ", plus your own credits, courses and eligibility" if signed_in else ""
+            return reply.format(topics=HELP_TOPICS, personal=personal)
+    return None
+
 
 
 def _spec(name: str, description: str, properties: dict, required=()):
@@ -99,9 +140,9 @@ def _db_module():
     return general_tools, login
 
 
-def _call_ollama(messages: list[dict], tool_specs: list[dict]) -> dict:
-    payload = {"model": MODEL, "messages": messages, "stream": False,
-               "think": False, "options": {"temperature": 0, "num_predict": 900}}
+def _call_ollama(messages: list[dict], tool_specs: list[dict], num_predict: int = 900, model: str | None = None) -> dict:
+    payload = {"model": model or MODEL, "messages": messages, "stream": False,
+               "think": False, "options": {"temperature": 0, "num_predict": num_predict}}
     if tool_specs:
         payload["tools"] = tool_specs
     request = urllib.request.Request(
@@ -673,6 +714,7 @@ def _format_my_requirements(data: Any, question: str) -> tuple[str, list[str]]:
             for course in rows[:12]:
                 code = _label(course.get("course_code"), "Unknown")
                 state = _label(course.get("status"), "not_taken")
+                state = {"not_taken": "not taken yet", "in_progress": "in progress"}.get(state, state.replace("_", " "))
                 alt = f"; alternative set: {course['alternative_set']}" if course.get("alternative_set") else ""
                 program_lines.append(f"  - {code}: {_label(course.get('title'), '')} — {state}{alt}")
             if len(rows) > 12:
@@ -822,6 +864,121 @@ def _python_tool_fallback(question: str, authenticated: bool) -> tuple[str, dict
     return None
 
 
+# ------------------------------------------------------------------ natural answers
+# Python's templates give verified but robotic answers. Qwen rewrites them as a short, friendly reply, and
+# Python checks that every course code, number, email, month and weekday in the reply is in the template.
+# If anything is new or the reply looks wrong, the template is used. UAIR_NATURAL=0 turns this off.
+NATURAL_PROMPT = """You write the reply a friendly Utica University course advisor would give a student.
+You get the student's question and the FACTS from the university database.
+Rules:
+- Answer exactly what was asked, directly, in your first sentence. Talk to the student as "you".
+- Use ONLY the FACTS. Never add a course code, date, time, number, name, email or rule that is not in the FACTS.
+- Copy course codes, dates, times and numbers exactly as written in the FACTS.
+- AND means every listed course is needed. OR means any one of them is enough. Never change one into the other.
+- "(may be concurrent)" applies only to the course right before it: that course can be taken in the same
+  semester as the course asked about.
+- For policy passages, say only what the passage says. Do not turn it into advice it does not give.
+- Leave out facts that do not help answer the question, and never repeat yourself.
+- Use plain words, not database field names or codes: "in progress", not "in_progress".
+- For several items, use a short list with "- " bullets. Keep every item from the FACTS that answers the question.
+- Keep it under 120 words. No headings. Do not mention databases, tools or the FACTS.
+- Do not recommend courses. If the FACTS say nothing was found, say so kindly.
+- If the FACTS say something must be confirmed with an adviser or the Registrar, keep that advice."""
+_STRICT_CODE_RE = re.compile(r"\b([A-Z]{2,4})\s?-?(\d{3}[A-Z]?)\b")
+_NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
+_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_WORD_NUMBERS = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7",
+                 "eight": "8", "nine": "9", "ten": "10", "eleven": "11", "twelve": "12"}
+_CALENDAR_WORDS = re.compile(r"\b(january|february|march|april|may|june|july|august|september|october|november|"
+                             r"december|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", re.I)
+
+
+def _natural_enabled() -> bool:
+    return os.getenv("UAIR_NATURAL", "1").strip().lower() not in ("0", "no", "false", "off")
+
+
+def _numbers(text: str) -> set[str]:
+    return {n.rstrip("0").rstrip(".") if "." in n else n.lstrip("0") or "0" for n in _NUMBER_RE.findall(text)}
+
+
+def _ungrounded(reply: str, facts: str) -> list[str]:
+    """Things in the reply that the facts do not contain (empty list = grounded)."""
+    missing = []
+    fact_codes = {f"{a} {b}" for a, b in _STRICT_CODE_RE.findall(facts.upper())}
+    missing += [f"{a} {b}" for a, b in _STRICT_CODE_RE.findall(reply) if f"{a} {b}" not in fact_codes]
+    fact_numbers = _numbers(facts)
+    missing += [n for n in _numbers(_STRICT_CODE_RE.sub(" ", reply)) if n not in fact_numbers]
+    names = re.findall(r"\b(?:Professor|Prof\.|Dr\.|Instructor)\s+([A-Z][\w'-]+)", reply)
+    missing += [n for n in names if n.lower() not in facts.lower()]
+    fact_emails = {e.lower() for e in _EMAIL_RE.findall(facts)}
+    missing += [e for e in _EMAIL_RE.findall(reply) if e.lower() not in fact_emails]
+    fact_words = {w.lower() for w in _CALENDAR_WORDS.findall(facts)}
+    missing += [w for w in _CALENDAR_WORDS.findall(reply) if w.lower() not in fact_words]
+    low_facts = facts.lower()
+    for word, digit in _WORD_NUMBERS.items():
+        if re.search(rf"\b{word}\b", reply, re.I) and digit not in fact_numbers and \
+                not re.search(rf"\b{word}\b", low_facts):
+            missing.append(word)
+    return missing
+
+
+_ISO_DATE_RE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
+
+
+def _spell_dates(text: str) -> str:
+    """2026-11-02 -> Monday, November 2, 2026, so the reply can use normal dates and still be checked."""
+    def spell(m):
+        try:
+            d = date(int(m[1]), int(m[2]), int(m[3]))
+        except ValueError:
+            return m[0]
+        return f"{d:%A}, {d:%B} {d.day}, {d.year}"
+    return _ISO_DATE_RE.sub(spell, text)
+
+
+def _clarify(facts: str) -> str:
+    """Spell out template shorthand that a small model misreads."""
+    facts = _spell_dates(facts)
+    return re.sub(r"\b([A-Z]{2,4} \d{3}[A-Z]?) \(may be concurrent\)",
+                  r"\1 (only \1 may also be taken in the same semester)", facts)
+
+
+def _naturalize(question: str, facts: str) -> tuple[str | None, str]:
+    """(natural reply or None, why it was not used)."""
+    facts = _clarify(facts)
+    if not facts.strip() or len(facts) > 8000:
+        return None, "facts empty or too long"
+    messages = [{"role": "system", "content": NATURAL_PROMPT},
+                {"role": "user", "content": f"Student question: {question.strip()}\n\nFACTS:\n{facts}"}]
+    try:
+        reply = _call_ollama(messages, [], num_predict=400, model=NATURAL_MODEL)
+    except Exception as exc:
+        return None, f"Qwen error ({type(exc).__name__})"
+    text = _clean_model_answer(reply.get("content"))
+    if not text or len(text) > 1500:
+        return None, "reply empty, too long or showed reasoning"
+    missing = _ungrounded(text, facts)
+    if missing:
+        return None, "reply had details not in the database result: " + ", ".join(sorted(set(missing))[:5])
+    return text, ""
+
+
+# Degree audits mix "all required", "choose one" and concentration rules that a 4B model easily misstates,
+# so their verified template is shown as is.
+NATURAL_SKIP = {"get_my_requirements"}
+
+
+def _policy_sources(facts: str) -> str:
+    """Source lines of policy excerpts, added under a reworded policy answer (catalog and section)."""
+    seen = []
+    for m in re.finditer(r"Source: ([^;\n]+); Section: ([^;\n]+)", facts):
+        line = f"{m[1].strip()}, {m[2].strip()}"
+        if line not in seen:
+            seen.append(line)
+    return ("\n\nSource: " + "; ".join(seen) + ". This is catalog text; confirm how it applies to you with the "
+            "Registrar or your adviser.") if seen else ""
+
+
 def ask(question: str, banner_id: str | None = None) -> dict:
     """For a mock student, return answer/courses/tools_used/data_note.
 
@@ -829,12 +986,26 @@ def ask(question: str, banner_id: str | None = None) -> dict:
     A mock Banner ID provided here is NOT real authentication.
 
     With UAIR_ROUTER=clef, Clef-flash picks the tool first (see clef_router.py); the router's
-    decision is added to data_note. The returned keys are unchanged.
+    decision is added to data_note.
+
+    Answers are reworded by Qwen into natural language (see _naturalize). When that happens the verified
+    template answer is kept under "details".
     """
     decision = None
     if clef_router.enabled() and isinstance(question, str) and question.strip() and len(question) <= 2000:
         decision = clef_router.route(question.strip(), authenticated=banner_id is not None)
     result = _ask(question, banner_id, decision)
+    if (_natural_enabled() and result["tools_used"] and not NATURAL_SKIP & set(result["tools_used"])
+            and "technical error" not in result["data_note"].lower()):
+        natural, why = _naturalize(question, result["answer"])
+        if natural and "search_policy" in result["tools_used"]:
+            natural += _policy_sources(result["answer"])
+        if natural:
+            result["details"] = result["answer"]
+            result["answer"] = natural
+            result["data_note"] += " Reply worded by Qwen and checked against the database result."
+        elif why:
+            result["data_note"] += f" Showing the database result as is ({why})."
     if decision:
         result["data_note"] = f"{result['data_note']} {clef_router.describe(decision)}".strip()
     return result
@@ -843,7 +1014,10 @@ def ask(question: str, banner_id: str | None = None) -> dict:
 def _ask(question: str, banner_id: str | None = None, decision: dict | None = None) -> dict:
     if not isinstance(question, str) or not question.strip():
         return _output("Please enter a question.", [], [], "No lookup performed.")
-    
+    chat = _small_talk(question, banner_id is not None)
+    if chat:
+        return _output(chat, [], [], "Greeting; no lookup needed.")
+
     # ============================================================
     # PUBLIC SESSION PRIVACY PROTECTION
     # Block requests for personal academic records before Qwen3
@@ -905,7 +1079,7 @@ def _ask(question: str, banner_id: str | None = None, decision: dict | None = No
     if decision and decision.get("route") and decision["confidence"] >= clef_router.min_confidence():
         routed = decision["route"]
         if routed == clef_router.OUT_OF_SCOPE:
-            return _output(OUT_OF_SCOPE_ANSWER, [], [], "Out of scope; no lookup performed.")
+            return _output(OUT_OF_SCOPE_ANSWER, [], [], "Out of scope; no lookup needed.")
         if routed == clef_router.NEEDS_LOGIN:
             return _output(LOGIN_ANSWER, [], [], "Student authentication required. No private records accessed.")
 
@@ -923,7 +1097,7 @@ def _ask(question: str, banner_id: str | None = None, decision: dict | None = No
         conn = advisor.conn
         names = GENERAL_NAMES | (STUDENT_NAMES if banner_id else set())
         registry = {name: getattr(advisor, name) for name in names}
-        specs = TOOLS_GENERAL + (TOOLS_STUDENT if banner_id else [])
+        specs = TOOLS_GENERAL + (TOOLS_STUDENT if banner_id else []) + [NOT_ACADEMIC_SPEC]
         system = (PROMPT + "\nAlways select a database tool for requested academic facts. "
                   "For topic searches select search_courses. For schedules select find_sections. "
                   "For personal eligibility (have I met prerequisites) use check_eligibility, "
@@ -936,7 +1110,8 @@ def _ask(question: str, banner_id: str | None = None, decision: dict | None = No
                   "and provide term, calendar, part_of_term. "
                   "For policies use a specific search phrase based on the user's topic (e.g., 'transfer credit' "
                   "for transfers from another college). Avoid generic 'credit' searches. "
-                  "Only report facts found in tool results. No course recommendations.")
+                  "Only report facts found in tool results. No course recommendations. "
+                  f"If the question is not about Utica University academics at all, call {NOT_ACADEMIC}.")
         today = _today()
         system += (f"\nToday is {today.isoformat()}. The current term is {_current_term(today)} and the next term is "
                    f"{_next_term(today)}. Use these for 'this semester', 'next semester', 'this fall' or 'spring'.")
@@ -978,7 +1153,8 @@ def _ask(question: str, banner_id: str | None = None, decision: dict | None = No
                     messages.append({"role": "assistant", "content": str(reply.get("content") or "")})
                     messages.append({"role": "user", "content": (
                         "No verified lookup has occurred. Choose and CALL an appropriate available "
-                        "database tool with correct arguments. Do not answer from model knowledge.")})
+                        "database tool with correct arguments. Do not answer from model knowledge. "
+                        f"If the question is not about Utica University academics, call {NOT_ACADEMIC}.")})
                     continue
                 if not evidence:
                     # Qwen had two retries. Python can now use a very small,
@@ -1036,6 +1212,8 @@ def _ask(question: str, banner_id: str | None = None, decision: dict | None = No
                 fn_call = call.get("function") or {} if isinstance(call, dict) else {}
                 name = fn_call.get("name", "")
                 args: dict = {}
+                if name == NOT_ACADEMIC and not evidence:
+                    return _output(OUT_OF_SCOPE_ANSWER, [], [], "Out of scope; no lookup needed.")
                 if name not in registry:
                     result = {"error": "Tool unavailable for this student session."}
                     had_error = True

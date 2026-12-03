@@ -88,7 +88,7 @@ class RouterInAgent(unittest.TestCase):
         self.assertEqual(llm.call_count, 0)
         self.assertEqual(advisor.calls, [])
         self.assertEqual(result["tools_used"], [])
-        self.assertIn("can't help", result["answer"])
+        self.assertIn("outside what I can help with", result["answer"])
         self.assertIn("Clef chose out_of_scope", result["data_note"])
 
     def test_no_argument_tool_runs_without_qwen(self):
