@@ -4,7 +4,7 @@ import time
 import streamlit as st
 import db
 import theme
-from agent_bridge import get_answer
+from agent_bridge import get_answer, engine_label
 
 ss = st.session_state
 t = db.student_tools(ss.banner_id)
@@ -18,9 +18,11 @@ grad = p["level"] == "graduate"
 
 theme.apply("Course Advisor", f"Signed in as {name}")
 
-SUGGESTED = (["What do I still need to graduate?", "What can I take next semester?", "Can I take Deep Learning?", "Thesis or project?", "When are final exams?"]
+SUGGESTED = (["What courses have I completed?", "What do I still need to graduate?", "Am I eligible for CSC 637?",
+              "Thesis or project?", "When is the last day of classes for Fall 2026?"]
              if grad else
-             ["What do I still need to graduate?", "What can I take next semester?", "Can I take CSC 322?", "Show my courses", "When is the last day to withdraw?"])
+             ["What courses have I completed?", "What is my class standing?", "Am I eligible for CSC 343?",
+              "What do I still need to graduate?", "When is the last day of classes for Fall 2026?"])
 CONF = {"high": ("green", "High confidence"), "medium": ("orange", "Medium confidence"), "low": ("red", "Low confidence - please verify")}
 KIND = {"catalog": ":material/menu_book:", "record": ":material/assignment_ind:", "schedule": ":material/calendar_month:",
         "calendar": ":material/event:", "policy": ":material/gavel:", "program": ":material/school:"}
@@ -59,6 +61,8 @@ with st.sidebar:
     st.button("Sign out", icon=":material/logout:", type="primary", use_container_width=True, on_click=sign_out)
     st.markdown('<div class="ut-private">This chat is <b>not saved</b>. Signing out deletes it. Admins cannot see it.</div>',
                 unsafe_allow_html=True)
+    eng, eng_status = engine_label()
+    st.caption(f":material/smart_toy: Answer engine: **{eng}**  \n{eng_status}")
 
 # ------------------------------------------------------------------ conversation
 st.title("Ask the course advisor")
@@ -67,15 +71,22 @@ st.title("Ask the course advisor")
 def render(m, i):
     st.markdown(m["text"])
     color, label = CONF[m["confidence"]]
-    st.badge(label, color=color)
+    with st.container(horizontal=True):
+        st.badge(label, color=color)
+        if m.get("engine"):
+            st.badge(m["engine"], icon=":material/smart_toy:", color="blue" if m["engine"].startswith("Qwen") else "gray")
     if m["sources"]:
         with st.expander(f"Sources ({len(m['sources'])})", icon=":material/link:"):
             for s in m["sources"]:
                 st.markdown(f"{KIND.get(s['kind'], '')} " + (f"[{s['title']}]({s['url']})" if s.get("url") else s["title"]))
             if m.get("tools_used"):
                 st.caption("Database tools used: " + " · ".join(f"`{c}`" for c in m["tools_used"]))
+            if m.get("data_note"):
+                st.caption(f"Note: {m['data_note']}")
     else:
         st.caption(":material/help: No sources for this answer - treat it as general guidance.")
+        if m.get("data_note"):
+            st.caption(f"Note: {m['data_note']}")
     if m["needs_advisor"]:
         st.warning(m.get("advisor_note") or "This needs an official decision - talk to your academic adviser.", icon=":material/support_agent:")
     st.feedback("thumbs", key=f"fb_{i}")       # stays in this session only
@@ -107,7 +118,7 @@ if prompt:
     with st.chat_message("user", avatar=":material/person:"):
         st.markdown(prompt)
     with st.chat_message("assistant", avatar=":material/school:"):
-        with st.status("Checking your record and the course database...") as status:
+        with st.status(f"{engine_label()[0]} is checking your record and the course database...") as status:
             t0 = time.time()
             ans = get_answer(prompt, ss.messages[:-1], t)
             status.update(label=f"Done in {time.time() - t0:.1f}s", state="complete")
