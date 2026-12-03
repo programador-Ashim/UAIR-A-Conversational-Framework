@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Start or stop the Ollama server the chat uses, making sure Qwen runs on the GPU.
+#   bash deploy/jetstream2/ollama.sh start   # prints the chat URL (OLLAMA_URL) as its last line
+#   bash deploy/jetstream2/ollama.sh stop
+#   bash deploy/jetstream2/ollama.sh status
+#
+# Why: on some instances the system Ollama service cannot open the GPU. Its "ollama" user is not
+# in the group that owns /dev/nvidia0 (vglusers on the shared course instance), so it silently runs
+# on the CPU, about 10x slower. Fixing that needs sudo:
+#   sudo usermod -aG <that group> ollama && sudo systemctl restart ollama
+# Without sudo, this script starts a private Ollama as your own user on 127.0.0.1:11436 that reads
+# the same downloaded models. Nothing is exposed outside the machine.
+#
+# OLLAMA_PRIVATE=auto (default) picks for you; 1 always uses the private server; 0 never does.
+set -uo pipefail
+cd "$(dirname "$0")"
+mkdir -p logs
+PIDFILE=logs/ollama.pid
+MODEL=${OLLAMA_MODEL:-qwen3:4b}
+PORT=${OLLAMA_PRIVATE_PORT:-11436}
+SYSTEM_BASE=http://127.0.0.1:11434
+PRIVATE_BASE=http://127.0.0.1:$PORT
+say() { echo "$@" >&2; }
+
+# Can the system service's user open the GPU device?
+service_can_use_gpu() {
+  [ -e /dev/nvidia0 ] || return 0                     # no GPU here: nothing to fix
+  id ollama >/dev/null 2>&1 || return 0               # no system service user
+  local group; group=$(stat -c %G /dev/nvidia0)
+  [ "$(stat -c %a /dev/nvidia0 | cut -c3)" -ge 6 ] && return 0   # world read/write
+  id -nG ollama | tr ' ' '\n' | grep -qx "$group"
+}
+
+# Model folder the system service uses, so the private server does not download Qwen again.
+models_dir() {
+  [ -n "${OLLAMA_MODELS:-}" ] && { echo "$OLLAMA_MODELS"; return; }
+  local d; d=$(systemctl show ollama -p Environment 2>/dev/null | tr ' ' '\n' | sed -n 's/^OLLAMA_MODELS=//p')
+  if [ -n "$d" ] && [ -r "$d" ]; then echo "$d"
+  elif [ -r /usr/share/ollama/.ollama/models ]; then echo /usr/share/ollama/.ollama/models
+  else echo "$HOME/.ollama/models"; fi
+}
+
+private_running() { [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
+
+use_private() {
+  case "${OLLAMA_PRIVATE:-auto}" in
+    1|yes|true) return 0 ;;
+    0|no|false) return 1 ;;
+    *) ! service_can_use_gpu ;;
+  esac
+}
+
+wait_up() { for _ in $(seq 60); do curl -sf "$1/api/tags" >/dev/null && return 0; sleep 1; done; return 1; }
+
+# Load the model and report whether it landed on the GPU.
+warm() {
+  curl -s "$1/api/generate" -d "{\"model\":\"$MODEL\",\"keep_alive\":\"30m\"}" >/dev/null
+  local where; where=$(curl -s "$1/api/ps" | python3 -c "
+import json, sys
+for m in json.load(sys.stdin).get('models', []):
+    size, vram = m.get('size', 0), m.get('size_vram', 0)
+    print('GPU' if size and vram >= size else ('CPU' if not vram else f'{100*vram//size}% GPU'))
+    break")
+  say "Qwen ($MODEL) loaded on: ${where:-unknown}"
+  [ "$where" = "CPU" ] && say "WARNING: running on the CPU. Try OLLAMA_PRIVATE=1, or ask an admin to fix the service (see the top of this script)."
+}
+
+start() {
+  local base
+  if use_private; then
+    base=$PRIVATE_BASE
+    if ! private_running; then
+      local dir; dir=$(models_dir)
+      say "Starting a private Ollama on 127.0.0.1:$PORT (models: $dir); the system service cannot use the GPU"
+      OLLAMA_HOST=127.0.0.1:$PORT OLLAMA_MODELS="$dir" nohup ollama serve > logs/ollama.log 2>&1 &
+      echo $! > "$PIDFILE"
+    fi
+  else
+    base=$SYSTEM_BASE
+    curl -sf "$base/api/tags" >/dev/null || sudo systemctl start ollama
+  fi
+  wait_up "$base" || { say "Ollama did not start; see deploy/jetstream2/logs/ollama.log"; exit 1; }
+  warm "$base"
+  echo "$base/api/chat"
+}
+
+stop() {
+  if private_running; then
+    kill "$(cat "$PIDFILE")" && say "Private Ollama stopped"
+  else
+    curl -s "$SYSTEM_BASE/api/generate" -d "{\"model\":\"$MODEL\",\"keep_alive\":0}" >/dev/null && say "Qwen unloaded"
+  fi
+  rm -f "$PIDFILE"
+}
+
+status() {
+  if service_can_use_gpu; then say "System Ollama service can use the GPU"; else say "System Ollama service CANNOT use the GPU"; fi
+  if private_running; then say "Private Ollama running (pid $(cat "$PIDFILE")) on 127.0.0.1:$PORT"; else say "Private Ollama not running"; fi
+}
+
+case "${1:-}" in
+  start) start ;;
+  stop) stop ;;
+  status) status ;;
+  *) say "usage: $0 start|stop|status"; exit 2 ;;
+esac

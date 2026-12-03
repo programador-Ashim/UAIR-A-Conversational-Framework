@@ -34,11 +34,10 @@ else
   echo "== 2/4 Clef router off (UAIR_ROUTER=${UAIR_ROUTER:-qwen})"
 fi
 
-echo "== 3/4 Ollama"
-curl -sf http://127.0.0.1:11434/api/tags >/dev/null || sudo systemctl start ollama
-until curl -sf http://127.0.0.1:11434/api/tags >/dev/null; do sleep 2; done
-# warm the model so the first student question is not slow
-curl -s http://127.0.0.1:11434/api/generate -d "{\"model\":\"${OLLAMA_MODEL:-qwen3:4b}\",\"keep_alive\":\"30m\"}" >/dev/null
+echo "== 3/4 Ollama (Qwen on the GPU)"
+OLLAMA_URL=$(bash deploy/jetstream2/ollama.sh start | tail -1)
+export OLLAMA_URL
+echo "Chat model at $OLLAMA_URL"
 
 echo "== 4/4 Streamlit chat on 127.0.0.1:8501"
 pkill -f "streamlit run ui/app.py" 2>/dev/null || true

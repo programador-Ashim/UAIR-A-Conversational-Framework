@@ -6,7 +6,7 @@ This moves the chatbot from our laptops to one Jetstream2 GPU instance:
 |---|---|---|
 | PostgreSQL + pgvector | Docker container `utica_db` | 127.0.0.1:5432 |
 | Clef-flash router (optional) | Docker container `uair_clef` (SGLang) | 127.0.0.1:30000 |
-| Qwen3 4B | Ollama system service | 127.0.0.1:11434 |
+| Qwen3 4B | Ollama system service, or a private Ollama if the service can't use the GPU (`ollama.sh`) | 127.0.0.1:11434 or 127.0.0.1:11436 |
 | Streamlit chat | Python virtual environment | 127.0.0.1:8501 |
 
 Every service listens on 127.0.0.1 only. Nothing is reachable from the internet. You open the chat
@@ -62,14 +62,32 @@ Then open http://localhost:8501.
 | `CLEF_MIN_CONFIDENCE` | `0.6` | Below this, Clef's choice is ignored and Qwen chooses. |
 | `SGLANG_MEM_FRACTION` | `0.6` | Share of GPU memory SGLang reserves. |
 | `OLLAMA_MODEL` | `qwen3:4b` | Any Ollama model with tool calling. |
+| `OLLAMA_PRIVATE` | `auto` | `auto` = private GPU Ollama only when the service can't use the GPU. `1` = always. `0` = never. |
 
 Never commit `.env`. It is in `.gitignore`.
+
+### Qwen must run on the GPU
+
+On some instances, including the shared course instance, the system Ollama service runs on the CPU
+without any error. Its `ollama` user is not in the group that owns `/dev/nvidia0` (`vglusers`), so it
+can't open the GPU. On the course instance that made Qwen about 11 times slower (13.5 vs 148 tokens per second).
+
+`start.sh` checks this through `ollama.sh`. If the service can't use the GPU, it starts a private
+Ollama as your own user on `127.0.0.1:11436`. It reads the same downloaded models and points the chat
+at it. `start.sh` prints where Qwen loaded. Check it any time with:
+
+```bash
+bash deploy/jetstream2/ollama.sh status
+```
+
+The real fix needs sudo, so ask the instance admin to run:
+`sudo usermod -aG vglusers ollama && sudo systemctl restart ollama`.
 
 ## 5. Security notes
 
 - Docker bypasses `ufw`. That is why `db.localhost.yml` changes the database port from `5432:5432`
   to `127.0.0.1:5432:5432`, and why `start.sh` publishes Clef on `127.0.0.1:30000`.
-- Keep Ollama's default `127.0.0.1:11434`. Never set `OLLAMA_HOST=0.0.0.0`.
+- Keep Ollama on `127.0.0.1` (`11434` for the service, `11436` for the private one). Never set `OLLAMA_HOST=0.0.0.0`.
 - The database password `utica` is fine for mock data on localhost only. Change it before any real data is used.
 - Only mock students (MOCK0001-MOCK0010) are loaded. Real student records must never be put on the instance.
 
