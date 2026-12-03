@@ -13,6 +13,7 @@ import re
 import sys
 import urllib.error
 import urllib.request
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -219,6 +220,128 @@ def _calendar_event_target(question: str) -> str | None:
         return "final exam"
     if "withdraw" in q:
         return "withdraw"
+    return None
+
+
+# ---------------------------------------------------------------- dates and terms
+# Qwen3 does not know today's date, so "this fall" or "next semester" made it guess the term or give up.
+# Python resolves these phrases and fills in the arguments it is sure of.
+_TERM_YEAR_RE = re.compile(r"\b(fall|spring|summer)\s*(?:term|semester)?\s*(?:of\s*)?((?:19|20)\d{2})\b", re.I)
+_CODE_RE = re.compile(r"\b([A-Za-z]{2,4})\s*-?\s*(\d{3}[A-Za-z]?)\b")
+_CALENDAR_KEYWORD = {"last day of classes": "Last Day of Classes", "first day of classes": "First Day",
+                     "add drop": "Add/Drop", "final exam": "Final Exam", "withdraw": "withdraw",
+                     "thanksgiving": "Thanksgiving"}
+_DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+def _today() -> date:
+    """UAIR_TODAY=YYYY-MM-DD overrides the date (for tests and demos)."""
+    try:
+        return date.fromisoformat(os.getenv("UAIR_TODAY", ""))
+    except ValueError:
+        return date.today()
+
+
+def _current_term(today: date) -> str:
+    if today.month <= 5:
+        return f"Spring {today.year}"
+    if today.month <= 7:
+        return f"Summer {today.year}"
+    return f"Fall {today.year}"
+
+
+def _next_term(today: date) -> str:
+    season, year = _current_term(today).split()
+    return f"Spring {int(year) + 1}" if season == "Fall" else f"Fall {year}"
+
+
+def _resolve_term(question: str, today: date | None = None) -> str | None:
+    """The term a question refers to, or None when it names none."""
+    today = today or _today()
+    q = question.casefold()
+    m = _TERM_YEAR_RE.search(q)
+    if m:                                                    # "Fall 2026", "spring semester 2027"
+        return f"{m.group(1).capitalize()} {m.group(2)}"
+    if re.search(r"\bnext (semester|term)\b", q):
+        return _next_term(today)
+    if re.search(r"\b(this|current) (semester|term)\b", q):
+        return _current_term(today)
+    if re.search(r"\bnext fall\b", q):
+        return f"Fall {today.year + 1 if today.month >= 8 else today.year}"
+    if re.search(r"\bspring\b", q):                          # the coming spring
+        return f"Spring {today.year + 1 if today.month >= 6 else today.year}"
+    if re.search(r"\b(fall|autumn)\b", q):                    # this year's fall, current or coming
+        return f"Fall {today.year}"
+    if re.search(r"\bsummer\b", q):
+        return f"Summer {today.year + 1 if today.month >= 8 else today.year}"
+    return None
+
+
+def _prefill(tool: str, question: str, today: date | None = None) -> dict:
+    """Arguments Python can read from the question with certainty."""
+    q = question.casefold()
+    out: dict = {}
+    term = _resolve_term(question, today)
+    if tool == "get_calendar_dates":
+        out["term"] = term or _current_term(today or _today())
+        online = bool(re.search(r"\bonline\b", q))
+        out["calendar"] = "online" if online else "ground"
+        if not online:
+            out["part_of_term"] = "1"   # full ground term; online parts are not guessed
+        target = _calendar_event_target(question)
+        if target in _CALENDAR_KEYWORD:
+            out["keyword"] = _CALENDAR_KEYWORD[target]
+    elif tool == "find_sections":
+        m = _CODE_RE.search(question)
+        if m:
+            out["course_code"] = f"{m.group(1).upper()} {m.group(2).upper()}"
+        if term:
+            out["term"] = term
+        if re.search(r"\bonline\b", q):
+            out["delivery"] = "online"
+        elif re.search(r"\bin[- ]person\b|\bon campus\b", q):
+            out["delivery"] = "in person"
+        day = next((d for d in _DAYS if d in q), None)
+        if day:
+            out["day"] = day.capitalize()
+    return out
+
+
+def _prefill_complete(tool: str, args: dict) -> bool:
+    """True when the prefilled arguments are enough to run the tool without Qwen."""
+    if tool == "get_calendar_dates":
+        return all(args.get(k) for k in ("term", "calendar", "part_of_term", "keyword"))
+    if tool == "find_sections":
+        return bool(args.get("course_code"))
+    return False
+
+
+def _merge_prefill(tool: str, args: dict, question: str) -> dict:
+    """Fill arguments Qwen left out. A term resolved from the question replaces Qwen's guess."""
+    pre = _prefill(tool, question)
+    merged = dict(args)
+    explicit_term = _resolve_term(question)
+    for key, value in pre.items():
+        if key == "term" and explicit_term:
+            merged["term"] = explicit_term
+        elif key == "keyword":
+            merged["keyword"] = value      # Python's keyword matches the real event names in the calendar
+        elif not merged.get(key):
+            merged[key] = value
+    return merged
+
+
+def _date_schedule_fallback(question: str) -> tuple[str, dict] | None:
+    """Used only after Qwen made no tool call: public calendar or schedule questions Python fully understands."""
+    if _calendar_event_target(question) in _CALENDAR_KEYWORD:
+        pre = _prefill("get_calendar_dates", question)
+        if _prefill_complete("get_calendar_dates", pre):
+            return "get_calendar_dates", pre
+    if re.search(r"\b(teach(es|ing)?|instructor|professor|meets?|meeting|room|sections?|offered|schedule)\b",
+                 question.casefold()):
+        pre = _prefill("find_sections", question)
+        if _prefill_complete("find_sections", pre):
+            return "find_sections", pre
     return None
 
 
@@ -814,7 +937,20 @@ def _ask(question: str, banner_id: str | None = None, decision: dict | None = No
                   "For policies use a specific search phrase based on the user's topic (e.g., 'transfer credit' "
                   "for transfers from another college). Avoid generic 'credit' searches. "
                   "Only report facts found in tool results. No course recommendations.")
+        today = _today()
+        system += (f"\nToday is {today.isoformat()}. The current term is {_current_term(today)} and the next term is "
+                   f"{_next_term(today)}. Use these for 'this semester', 'next semester', 'this fall' or 'spring'.")
         all_specs = specs
+        if routed in ("get_calendar_dates", "find_sections"):
+            pre = _prefill(routed, question, today)
+            if _prefill_complete(routed, pre):
+                # Python read every needed argument from the question: run the tool without Qwen.
+                result = registry[routed](**_validate_args(registry[routed], pre))
+                if isinstance(result, dict) and result.get("error"):
+                    raise RuntimeError(str(result["error"]))
+                answer, rel = _render_result(routed, result, pre, question)
+                return _output(answer, rel if rel is not None else sorted(_extract_codes(result)), [routed],
+                               "Based on PostgreSQL tool results (mock data); arguments read from the question.")
         if routed in registry:
             spec = next(s for s in specs if s["function"]["name"] == routed)
             if not spec["function"]["parameters"]["properties"]:
@@ -849,7 +985,7 @@ def _ask(question: str, banner_id: str | None = None, decision: dict | None = No
                     # explicit fallback for unambiguous authenticated requests.
                     fallback = _python_tool_fallback(
                         question, authenticated=banner_id is not None
-                    )
+                    ) or _date_schedule_fallback(question)
                     if fallback is not None:
                         tool_name, proposed_args = fallback
                         # Use exactly the registry available to this session;
@@ -907,6 +1043,8 @@ def _ask(question: str, banner_id: str | None = None, decision: dict | None = No
                 else:
                     try:
                         args = _validate_args(registry[name], fn_call.get("arguments", {}))
+                        if name in ("get_calendar_dates", "find_sections"):
+                            args = _merge_prefill(name, args, question)   # fix the term, fill missing fields
                         if name == "get_calendar_dates":
                             if not all(args.get(key) for key in ("term", "calendar", "part_of_term")):
                                 raise ValueError("Calendar needs term, calendar, part_of_term")
