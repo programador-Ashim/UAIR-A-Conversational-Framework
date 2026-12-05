@@ -35,7 +35,7 @@ except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import clef_router
 
-OUT_OF_SCOPE_ANSWER = ("Sorry, that's outside what I can help with. I'm the Utica University course advisor, so I "
+OUT_OF_SCOPE_ANSWER = ("Sorry, that's outside what I can help with. I'm the Utica University course advisor helper, so I "
                        "can answer questions about Computer Science courses, class schedules, academic deadlines, "
                        "policies, degree requirements and your academic record.")
 LOGIN_ANSWER = "Please log in to access your personal academic transcript, grades, and completed courses."
@@ -56,7 +56,7 @@ _SMALL_TALK = [
      "Goodbye, and good luck with your semester!"),
     (re.compile(r"(?:help|what can you do|what can you help(?: me)? with|who are you|what are you|"
                 r"what do you do|how do(?:es)? (?:this|you) work)"),
-     "I'm the Utica University course advisor chat. I can help with {topics}{personal}. Try asking "
+     "I'm the Utica University course advisor helper. I can help with {topics}{personal}. Try asking "
      "\"What are the prerequisites for CSC 322?\" or \"When is the last day to withdraw this semester?\""),
 ]
 NOT_ACADEMIC = "not_about_academics"
@@ -402,6 +402,12 @@ def _merge_prefill(tool: str, args: dict, question: str) -> dict:
             merged["keyword"] = value      # Python's keyword matches the real event names in the calendar
         elif not merged.get(key):
             merged[key] = value
+    # A transcript is filtered by term only when the student names one; Qwen tends to add the current term.
+    if tool == "get_my_courses":
+        if explicit_term:
+            merged["term"] = explicit_term
+        else:
+            merged.pop("term", None)
     return merged
 
 
@@ -912,7 +918,7 @@ def _python_tool_fallback(question: str, authenticated: bool) -> tuple[str, dict
 # Python's templates give verified but robotic answers. Qwen rewrites them as a short, friendly reply, and
 # Python checks that every course code, number, email, month and weekday in the reply is in the template.
 # If anything is new or the reply looks wrong, the template is used. UAIR_NATURAL=0 turns this off.
-NATURAL_PROMPT = """You write the reply a friendly Utica University course advisor would give a student.
+NATURAL_PROMPT = """You write the reply of the Utica University course advisor helper, a friendly chatbot that helps students.
 You get the student's question and the FACTS from the university database.
 Rules:
 - Answer exactly what was asked, directly, in your first sentence. Talk to the student as "you".
@@ -1000,6 +1006,27 @@ def _clarify(facts: str) -> str:
                   r"\1 (only \1 may also be taken in the same semester)", facts)
 
 
+_CREDIT_LINE_RE = re.compile(r"\b([A-Z]{2,4} \d{3}[A-Z]?)\b[^\n]*?\b(\d+(?: (?:or|to) \d+)?) credits?\b")
+
+
+def _dropped_credits(reply: str, facts: str) -> list[str]:
+    """Courses the reply names without the credits the facts list for them ("CSC 343 credits")."""
+    credits = {}
+    for code, amount in _CREDIT_LINE_RE.findall(facts):
+        credits.setdefault(code, re.findall(r"\d+", amount))
+    missing = []
+    found = list(_STRICT_CODE_RE.finditer(reply))
+    for i, m in enumerate(found):
+        code = f"{m[1]} {m[2]}"
+        if code not in credits:
+            continue
+        end = found[i + 1].start() if i + 1 < len(found) else len(reply)
+        part = reply[m.end():end].split("\n")[0]
+        if not all(re.search(rf"\b{n}\b", part) for n in credits[code]):
+            missing.append(f"{code} credits")
+    return missing
+
+
 def _naturalize(question: str, facts: str) -> tuple[str | None, str]:
     """(natural reply or None, why it was not used)."""
     facts = _clarify(facts)
@@ -1014,7 +1041,7 @@ def _naturalize(question: str, facts: str) -> tuple[str | None, str]:
     text = _clean_model_answer(reply.get("content"))
     if not text or len(text) > 1500:
         return None, "reply empty, too long or showed reasoning"
-    missing = _ungrounded(text, facts, question)
+    missing = _ungrounded(text, facts, question) + _dropped_credits(text, facts)
     if missing:
         return None, "reply had details not in the database result: " + ", ".join(sorted(set(missing))[:5])
     return text, ""
@@ -1278,7 +1305,7 @@ def _ask(question: str, banner_id: str | None = None, decision: dict | None = No
                 else:
                     try:
                         args = _validate_args(registry[name], fn_call.get("arguments", {}))
-                        if name in ("get_calendar_dates", "find_sections", "get_program_requirements"):
+                        if name in ("get_calendar_dates", "find_sections", "get_program_requirements", "get_my_courses"):
                             args = _merge_prefill(name, args, question)   # fix the term, fill missing fields
                         if name == "get_calendar_dates":
                             if not all(args.get(key) for key in ("term", "calendar", "part_of_term")):

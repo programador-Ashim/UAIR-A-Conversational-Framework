@@ -58,5 +58,31 @@ class CourseListsShowCredits(unittest.TestCase):
         self.assertIn("Credits: 3", out)
 
 
+class RewordKeepsCredits(unittest.TestCase):
+    FACTS = ("Catalog search for 'data' returned 2 course(s):\n- CSC 343: Database Systems (4 credits, Undergraduate)\n"
+             "- CSC 101: Computer Science I (0 or 3 credits, Undergraduate)")
+
+    def test_reply_with_credits_passes(self):
+        self.assertEqual(agent._dropped_credits(
+            "You could look at CSC 343: Database Systems (4 credits) and CSC 101 (0 or 3 credits).", self.FACTS), [])
+
+    def test_reply_without_credits_is_rejected(self):
+        self.assertEqual(agent._dropped_credits("Matches: CSC 343 and CSC 101.", self.FACTS),
+                         ["CSC 343 credits", "CSC 101 credits"])
+
+    def test_course_without_listed_credits_is_ignored(self):
+        self.assertEqual(agent._dropped_credits("CSC 322 needs CSC 102.", "CSC 322: Data Structures\nCredits: 3"), [])
+
+
+class TranscriptTerm(unittest.TestCase):
+    def test_unrequested_term_is_dropped(self):
+        self.assertEqual(agent._merge_prefill("get_my_courses", {"status": "completed", "term": "Fall 2026"},
+                                              "What courses have I completed?"), {"status": "completed"})
+
+    def test_named_term_is_kept(self):
+        self.assertEqual(agent._merge_prefill("get_my_courses", {"term": "fall"}, "What did I take in Fall 2025?"),
+                         {"term": "Fall 2025"})
+
+
 if __name__ == "__main__":
     unittest.main()

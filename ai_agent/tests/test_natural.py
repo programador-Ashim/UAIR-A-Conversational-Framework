@@ -141,5 +141,12 @@ class NaturalAnswers(unittest.TestCase):
         self.assertNotIn("details", result)
 
 
+class Name(unittest.TestCase):
+    def test_calls_itself_advisor_helper(self):
+        name = "Utica University course advisor helper"
+        self.assertIn(name, agent._small_talk("who are you", signed_in=False))
+        self.assertIn(name, agent.OUT_OF_SCOPE_ANSWER)
+
+
 if __name__ == "__main__":
     unittest.main()
