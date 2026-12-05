@@ -318,6 +318,20 @@ def _resolve_term(question: str, today: date | None = None) -> str | None:
     return None
 
 
+# Program names exactly as the programs table stores them, matched from the question (most specific first).
+_PROGRAMS = (
+    (re.compile(r"\bgen(eral)?[ .-]*ed(ucation)?\b"), "General Education"),
+    (re.compile(r"\bmaster'?s\b|\bm\.s\.|\bgraduate (program|degree)\b"), "Computer Science (M.S.)"),
+    (re.compile(r"\bbachelor'?s\b|\bb\.s\.|\bcomputer science\b|\bcs (major|degree|program)\b|\bmajor\b"),
+     "Computer Science (B.S.)"),
+)
+
+
+def _program_named(question: str) -> str | None:
+    q = question.casefold()
+    return next((name for pattern, name in _PROGRAMS if pattern.search(q)), None)
+
+
 def _prefill(tool: str, question: str, today: date | None = None) -> dict:
     """Arguments Python can read from the question with certainty."""
     q = question.casefold()
@@ -345,6 +359,10 @@ def _prefill(tool: str, question: str, today: date | None = None) -> dict:
         day = next((d for d in _DAYS if d in q), None)
         if day:
             out["day"] = day.capitalize()
+    elif tool == "get_program_requirements":
+        program = _program_named(question)
+        if program:
+            out["program"] = program
     return out
 
 
@@ -354,6 +372,8 @@ def _prefill_complete(tool: str, args: dict) -> bool:
         return all(args.get(k) for k in ("term", "calendar", "part_of_term", "keyword"))
     if tool == "find_sections":
         return bool(args.get("course_code"))
+    if tool == "get_program_requirements":
+        return bool(args.get("program"))
     return False
 
 
@@ -373,7 +393,8 @@ def _merge_prefill(tool: str, args: dict, question: str) -> dict:
 
 
 def _date_schedule_fallback(question: str) -> tuple[str, dict] | None:
-    """Used only after Qwen made no tool call: public calendar or schedule questions Python fully understands."""
+    """Used only after Qwen made no tool call: public calendar, schedule or program-requirement questions
+    Python fully understands."""
     if _calendar_event_target(question) in _CALENDAR_KEYWORD:
         pre = _prefill("get_calendar_dates", question)
         if _prefill_complete("get_calendar_dates", pre):
@@ -383,6 +404,11 @@ def _date_schedule_fallback(question: str) -> tuple[str, dict] | None:
         pre = _prefill("find_sections", question)
         if _prefill_complete("find_sections", pre):
             return "find_sections", pre
+    q = question.casefold()
+    if re.search(r"\brequire(s|d|ments?)?\b", q) and not re.search(r"\b(my|i|me|am)\b", q):
+        pre = _prefill("get_program_requirements", question)
+        if _prefill_complete("get_program_requirements", pre):
+            return "get_program_requirements", pre
     return None
 
 
@@ -1116,7 +1142,7 @@ def _ask(question: str, banner_id: str | None = None, decision: dict | None = No
         system += (f"\nToday is {today.isoformat()}. The current term is {_current_term(today)} and the next term is "
                    f"{_next_term(today)}. Use these for 'this semester', 'next semester', 'this fall' or 'spring'.")
         all_specs = specs
-        if routed in ("get_calendar_dates", "find_sections"):
+        if routed in ("get_calendar_dates", "find_sections", "get_program_requirements"):
             pre = _prefill(routed, question, today)
             if _prefill_complete(routed, pre):
                 # Python read every needed argument from the question: run the tool without Qwen.
@@ -1221,7 +1247,7 @@ def _ask(question: str, banner_id: str | None = None, decision: dict | None = No
                 else:
                     try:
                         args = _validate_args(registry[name], fn_call.get("arguments", {}))
-                        if name in ("get_calendar_dates", "find_sections"):
+                        if name in ("get_calendar_dates", "find_sections", "get_program_requirements"):
                             args = _merge_prefill(name, args, question)   # fix the term, fill missing fields
                         if name == "get_calendar_dates":
                             if not all(args.get(key) for key in ("term", "calendar", "part_of_term")):

@@ -11,7 +11,11 @@ from ai_agent import agent, clef_router
 from ai_agent.tests.test_premium_agent import FakeAdvisor
 
 class RecordingAdvisor(FakeAdvisor):
-    """FakeAdvisor that also records calendar and schedule calls with their arguments."""
+    """FakeAdvisor that also records calendar, schedule and program calls with their arguments."""
+    def get_program_requirements(self, program, group=None):
+        self.calls.append(("get_program_requirements", {"program": program}))
+        return {"found": True, "program": program, "groups": [], "rules": []}
+
     def find_sections(self, course_code=None, term=None, day=None, instructor=None, delivery=None,
                       gen_ed_attribute=None, limit=40):
         kwargs = {k: v for k, v in dict(course_code=course_code, term=term, day=day, instructor=instructor,
@@ -96,6 +100,23 @@ class Prefill(unittest.TestCase):
         self.assertEqual(merged, {"term": "Fall 2026", "keyword": "Add/Drop", "calendar": "ground", "part_of_term": "1"})
 
 
+class Programs(unittest.TestCase):
+    def test_program_named(self):
+        for q, name in (("What are the general education requirements?", "General Education"),
+                        ("gen ed requirements", "General Education"),
+                        ("What courses are in the CS master's program?", "Computer Science (M.S.)"),
+                        ("What does the Computer Science B.S. require?", "Computer Science (B.S.)"),
+                        ("What does the major require?", "Computer Science (B.S.)")):
+            self.assertEqual(agent._prefill("get_program_requirements", q), {"program": name}, q)
+        self.assertEqual(agent._prefill("get_program_requirements", "What are the requirements?"), {})
+
+    def test_fallback_only_for_general_program_questions(self):
+        self.assertEqual(agent._date_schedule_fallback("What are the general education requirements?"),
+                         ("get_program_requirements", {"program": "General Education"}))
+        self.assertIsNone(agent._date_schedule_fallback("Which major requirements am I missing?"))
+        self.assertIsNone(agent._date_schedule_fallback("Tell me about the computer science department"))
+
+
 class InAgent(unittest.TestCase):
     def _ask(self, question, qwen_reply, route=None, banner_id=None):
         advisor = RecordingAdvisor()
@@ -146,6 +167,17 @@ class InAgent(unittest.TestCase):
         result, advisor, llm = self._ask("Who teaches CSC 101 in the spring?", None, route="find_sections")
         self.assertEqual(llm.call_count, 0)
         self.assertEqual(advisor.calls[0][1], {"course_code": "CSC 101", "term": "Spring 2027"})
+
+    def test_routed_program_runs_without_qwen(self):
+        result, advisor, llm = self._ask("What are the general education requirements?", None,
+                                         route="get_program_requirements")
+        self.assertEqual(llm.call_count, 0)
+        self.assertEqual(advisor.calls[0], ("get_program_requirements", {"program": "General Education"}))
+
+    def test_no_tool_call_falls_back_for_program(self):
+        result, advisor, llm = self._ask("What are the general education requirements?",
+                                         {"role": "assistant", "content": "Okay, let me think..."})
+        self.assertEqual(result["tools_used"], ["get_program_requirements"])
 
 
 if __name__ == "__main__":
