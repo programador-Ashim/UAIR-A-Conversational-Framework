@@ -25,16 +25,22 @@ if ! command -v ollama >/dev/null; then
   echo "then run this script again."; exit 1
 fi
 # Ollama's Linux service listens on 127.0.0.1:11434 by default. Do not set OLLAMA_HOST=0.0.0.0.
-ollama pull "${OLLAMA_MODEL:-qwen3:4b}"
-ollama pull "${UAIR_NATURAL_MODEL:-qwen3:4b-instruct}"     # rewords answers naturally (ai_agent/README.md)
+# On a shared instance the models folder may belong to the ollama user; then ask the admin to pull them.
+ollama pull "${OLLAMA_MODEL:-qwen3:8b}"
+[ "${UAIR_NATURAL_MODEL:-qwen3:8b}" = "${OLLAMA_MODEL:-qwen3:8b}" ] || ollama pull "${UAIR_NATURAL_MODEL:-qwen3:8b}"   # rewords answers
+if [ "${CLEF_SERVER:-ollama}" = "ollama" ]; then
+  ollama list | grep -q "^${CLEF_MODEL:-clef:latest}" || echo "Clef model ${CLEF_MODEL:-clef:latest} is not in Ollama yet; ask the admin to add it, or set CLEF_SERVER=sglang"
+fi
 
 echo "== Python environment"
 sudo apt-get install -y python3-venv >/dev/null
 python3 -m venv .venv
 .venv/bin/pip install -q -r ui/requirements.txt
 
-echo "== Clef-flash weights (about 18-20 GB, Apache-2.0) into ~/.cache/huggingface"
-docker pull "${SGLANG_IMAGE:-lmsysorg/sglang:dev-clef}"
+if [ "${CLEF_SERVER:-ollama}" = "sglang" ]; then
+  echo "== SGLang image for Clef-flash (weights, about 18-20 GB, download on first start)"
+  docker pull "${SGLANG_IMAGE:-lmsysorg/sglang:dev-clef}"
+fi
 
 [ -f deploy/jetstream2/.env ] || cp deploy/jetstream2/env.example deploy/jetstream2/.env
 echo "Done. Next: bash deploy/jetstream2/start.sh"
