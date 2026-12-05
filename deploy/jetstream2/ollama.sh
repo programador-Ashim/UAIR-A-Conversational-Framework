@@ -18,6 +18,7 @@ mkdir -p logs
 PIDFILE=logs/ollama.pid
 MODEL=${OLLAMA_MODEL:-qwen3:4b}
 NATURAL=${UAIR_NATURAL_MODEL:-qwen3:4b-instruct}
+CLEF=${CLEF_MODEL:-clef:latest}
 PORT=${OLLAMA_PRIVATE_PORT:-11436}
 SYSTEM_BASE=http://127.0.0.1:11434
 PRIVATE_BASE=http://127.0.0.1:$PORT
@@ -53,8 +54,10 @@ use_private() {
 
 wait_up() { for _ in $(seq 60); do curl -sf "$1/api/tags" >/dev/null && return 0; sleep 1; done; return 1; }
 
-# Load the model and report whether it landed on the GPU.
+# Load the models and report whether Qwen landed on the GPU. Clef is loaded too when UAIR_ROUTER=clef.
 warm() {
+  # Clef only answers decision requests, so it is loaded with a tiny one.
+  [ "${UAIR_ROUTER:-}" = "clef" ] && curl -s "$1/v1/systemone" -d "{\"model\":\"$CLEF\",\"state\":{\"q\":\"hi\"},\"questions\":{\"t\":{\"type\":\"choice\",\"instructions\":\"Pick one.\",\"criteria\":{\"a\":\"a\",\"b\":\"b\"}}}}" >/dev/null
   [ "${UAIR_NATURAL:-1}" = "0" ] || curl -s "$1/api/generate" -d "{\"model\":\"$NATURAL\",\"keep_alive\":\"30m\"}" >/dev/null
   curl -s "$1/api/generate" -d "{\"model\":\"$MODEL\",\"keep_alive\":\"30m\"}" >/dev/null
   local where; where=$(curl -s "$1/api/ps" | python3 -c "
@@ -74,7 +77,10 @@ start() {
     if ! private_running; then
       local dir; dir=$(models_dir)
       say "Starting a private Ollama on 127.0.0.1:$PORT (models: $dir); the system service cannot use the GPU"
-      OLLAMA_HOST=127.0.0.1:$PORT OLLAMA_MODELS="$dir" nohup ollama serve > logs/ollama.log 2>&1 &
+      # One request at a time and an 8k context keep each Qwen small, so both Qwens and Clef fit on the GPU together.
+      OLLAMA_HOST=127.0.0.1:$PORT OLLAMA_MODELS="$dir" OLLAMA_NUM_PARALLEL=${OLLAMA_NUM_PARALLEL:-1} \
+        OLLAMA_MAX_LOADED_MODELS=${OLLAMA_MAX_LOADED_MODELS:-3} OLLAMA_KEEP_ALIVE=${OLLAMA_KEEP_ALIVE:-30m} \
+        OLLAMA_CONTEXT_LENGTH=${OLLAMA_CONTEXT_LENGTH:-8192} nohup ollama serve > logs/ollama.log 2>&1 &
       echo $! > "$PIDFILE"
     fi
   else
