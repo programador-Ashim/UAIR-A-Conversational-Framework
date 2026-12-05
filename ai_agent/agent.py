@@ -204,6 +204,19 @@ def _requested_course_status(question: str) -> str | None:
     return "completed" if done else "in_progress"
 
 
+def _credits(value: Any) -> str | None:
+    """Credits as a short label: 3 -> "3 credits", "0,4" -> "0 or 4 credits", "3 (from MS program page)" -> "3 credits"."""
+    if value is None:
+        return None
+    text = re.sub(r"\s*\(.*?\)", "", str(value)).strip()
+    if not text:
+        return None
+    if re.fullmatch(r"\d+\.0+", text):
+        text = text.split(".")[0]
+    text = re.sub(r"\s*,\s*", " or ", text)
+    return f"{text} credit" + ("" if text == "1" else "s")
+
+
 def _format_transcript(result: Any, status: str | None) -> tuple[str, list[str]]:
     if not isinstance(result, dict) or not isinstance(result.get("courses"), list):
         return "Student course lookup returned an unexpected format.", []
@@ -217,8 +230,8 @@ def _format_transcript(result: Any, status: str | None) -> tuple[str, list[str]]
         code = str(r.get("course_code") or "Unknown course")
         title = str(r.get("title") or "")
         bits = [str(r[k]) for k in ("term",) if r.get(k)]
-        if r.get("credits") is not None:
-            bits.append(f"{r['credits']} credits")
+        if _credits(r.get("credits")):
+            bits.append(_credits(r["credits"]))
         if r.get("grade") is not None:
             bits.append(f"grade {r['grade']}")
         if not status and r.get("status"):
@@ -457,8 +470,8 @@ def _format_search_courses(result: Any, args: dict) -> str:
         code = r.get("course_code") or "Unknown code"
         title = r.get("title") or "Title unavailable"
         details = []
-        if r.get("credits") is not None:
-            details.append(f"credits: {r['credits']}")
+        if _credits(r.get("credits")):
+            details.append(_credits(r["credits"]))
         if r.get("level"):
             details.append(str(r["level"]))
         lines.append(f"- {code}: {title}" + (f" ({', '.join(details)})" if details else ""))
@@ -483,7 +496,8 @@ def _format_sections(result: Any, args: dict) -> str:
         title = sec.get("course_title") or ""
         crn = sec.get("crn") or "not listed"
         term = sec.get("term") or "Term unavailable"
-        lines.append(f"- {code} {title} | {term} | CRN {crn}")
+        cr = _credits(sec.get("credits"))
+        lines.append(f"- {code} {title} | {term} | CRN {crn}" + (f" | {cr}" if cr else ""))
         if sec.get("instructor"):
             lines.append(f"  Instructor: {sec['instructor']}")
         if sec.get("delivery"):
@@ -612,8 +626,8 @@ def _format_program_requirements(data: Any, args: dict) -> str:
             code = _label(course.get("course_code"), "Unspecified")
             title = _label(course.get("title"), "")
             extra = []
-            if course.get("credits") is not None:
-                extra.append(f"credits: {course['credits']}")
+            if _credits(course.get("credits")):
+                extra.append(_credits(course["credits"]))
             if course.get("alternative_set") is not None:
                 extra.append(f"alternative set: {course['alternative_set']}")
             lines.append("  - " + f"{code}: {title}".strip() +
@@ -742,7 +756,9 @@ def _format_my_requirements(data: Any, question: str) -> tuple[str, list[str]]:
                 state = _label(course.get("status"), "not_taken")
                 state = {"not_taken": "not taken yet", "in_progress": "in progress"}.get(state, state.replace("_", " "))
                 alt = f"; alternative set: {course['alternative_set']}" if course.get("alternative_set") else ""
-                program_lines.append(f"  - {code}: {_label(course.get('title'), '')} — {state}{alt}")
+                cr = _credits(course.get("credits"))
+                cr = f" ({cr})" if cr else ""
+                program_lines.append(f"  - {code}: {_label(course.get('title'), '')}{cr} — {state}{alt}")
             if len(rows) > 12:
                 program_lines.append(f"  ... and {len(rows) - 12} more matching entries")
         if program_lines:
@@ -811,7 +827,9 @@ def _render_result(name: str, item: Any, args: dict, question: str) -> tuple[str
         if item.get("found") is False:
             return f"{code} was not found in the available catalog.", []
         lines = [f"{code}: {_label(item.get('title'))}"]
-        for key, label in (("credits", "Credits"), ("level", "Level"), ("description", "Description")):
+        if _credits(item.get("credits")):
+            lines.append(f"Credits: {_credits(item['credits']).split(' credit')[0]}")
+        for key, label in (("level", "Level"), ("description", "Description")):
             if item.get(key) is not None:
                 lines.append(f"{label}: {str(item[key])[:1200]}")
         return "\n".join(lines), [code]
@@ -907,6 +925,7 @@ Rules:
 - Leave out facts that do not help answer the question, and never repeat yourself.
 - Use plain words, not database field names or codes: "in progress", not "in_progress".
 - For several items, use a short list with "- " bullets. Keep every item from the FACTS that answers the question.
+- When you list courses, keep each course's credits from the FACTS (for example "CSC 101: Computer Science I, 3 credits").
 - Keep it under 120 words. No headings. Do not mention databases, tools or the FACTS.
 - Do not recommend courses. If the FACTS say nothing was found, say so kindly.
 - If the FACTS say something must be confirmed with an adviser or the Registrar, keep that advice."""
