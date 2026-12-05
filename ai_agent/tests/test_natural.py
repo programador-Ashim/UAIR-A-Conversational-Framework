@@ -78,6 +78,18 @@ class Grounding(unittest.TestCase):
         self.assertEqual(agent._clarify("CSC 102 AND CSC 301 (may be concurrent)"),
                          "CSC 102 AND CSC 301 (only CSC 301 may also be taken in the same semester)")
 
+    def test_may_is_not_a_month_unless_dated(self):
+        self.assertEqual(agent._ungrounded("CSC 322 may be a good fit.", FACTS), [])
+        self.assertEqual(agent._ungrounded("The deadline is May 3.", FACTS), ["May"])
+
+    def test_details_from_the_question_count_as_known(self):
+        self.assertEqual(agent._ungrounded("Classes start in Spring 2027.", "Classes begin: Monday, January 18",
+                                           "When do classes start in Spring 2027?"), [])
+        self.assertEqual(agent._ungrounded("You got an A in CSC 101.", "No courses match.", "What grade in CSC 101?"),
+                         ["A"])  # the code came from the question, but the grade did not
+        self.assertEqual(agent._ungrounded("You earned a B+ in CSC 101.", "CSC 101 | Fall 2025 | B+", ""), [])
+        self.assertEqual(agent._ungrounded("You need CSC 999.", FACTS, "What about CSC 101?"), ["CSC 999"])
+
     def test_number_forms_match(self):
         self.assertEqual(agent._ungrounded("Your GPA is 3.5.", "GPA: 3.50"), [])
         self.assertEqual(agent._ungrounded("Credits: 3", "credits 3.0"), [])

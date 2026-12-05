@@ -927,9 +927,16 @@ def _numbers(text: str) -> set[str]:
     return {n.rstrip("0").rstrip(".") if "." in n else n.lstrip("0") or "0" for n in _NUMBER_RE.findall(text)}
 
 
-def _ungrounded(reply: str, facts: str) -> list[str]:
-    """Things in the reply that the facts do not contain (empty list = grounded)."""
+_GRADE_RE = re.compile(r"\b(?:grade|got|earned|received|scored)\b[^.\n]{0,20}?\b([A-D][+-]?|F)(?![\w+-])")
+
+
+def _ungrounded(reply: str, facts: str, question: str = "") -> list[str]:
+    """Things in the reply that the facts do not contain (empty list = grounded).
+
+    Course codes, numbers and dates the student typed in the question count as known: repeating
+    "Spring 2027" or "CSC 101" back to them adds nothing new."""
     missing = []
+    facts = f"{facts}\n{question}"
     fact_codes = {f"{a} {b}" for a, b in _STRICT_CODE_RE.findall(facts.upper())}
     missing += [f"{a} {b}" for a, b in _STRICT_CODE_RE.findall(reply) if f"{a} {b}" not in fact_codes]
     fact_numbers = _numbers(facts)
@@ -938,8 +945,13 @@ def _ungrounded(reply: str, facts: str) -> list[str]:
     missing += [n for n in names if n.lower() not in facts.lower()]
     fact_emails = {e.lower() for e in _EMAIL_RE.findall(facts)}
     missing += [e for e in _EMAIL_RE.findall(reply) if e.lower() not in fact_emails]
+    # Letter grades ("you got an A", "a grade of B+") must appear in the facts as grades.
+    for g in _GRADE_RE.findall(reply):
+        if not re.search(rf"(?<![\w+-]){re.escape(g)}(?![\w+-])", facts):
+            missing.append(g)
     fact_words = {w.lower() for w in _CALENDAR_WORDS.findall(facts)}
-    missing += [w for w in _CALENDAR_WORDS.findall(reply) if w.lower() not in fact_words]
+    missing += [w for w in _CALENDAR_WORDS.findall(reply) if w.lower() not in fact_words
+                and (w.lower() != "may" or re.search(r"\bMay\s+\d", reply))]   # "may" is usually not the month
     low_facts = facts.lower()
     for word, digit in _WORD_NUMBERS.items():
         if re.search(rf"\b{word}\b", reply, re.I) and digit not in fact_numbers and \
@@ -983,7 +995,7 @@ def _naturalize(question: str, facts: str) -> tuple[str | None, str]:
     text = _clean_model_answer(reply.get("content"))
     if not text or len(text) > 1500:
         return None, "reply empty, too long or showed reasoning"
-    missing = _ungrounded(text, facts)
+    missing = _ungrounded(text, facts, question)
     if missing:
         return None, "reply had details not in the database result: " + ", ".join(sorted(set(missing))[:5])
     return text, ""
