@@ -1,4 +1,4 @@
-"""Utica University Course Advisor - student chat + admin dashboard (UI).
+"""UAIR Academic Assistant - student chat and admin dashboard.
 
 Run from the repo root (after `bash database/setup.sh`):
     python -m streamlit run ui/app.py
@@ -14,11 +14,11 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # so views can import db, theme, agent_bridge
 
-st.set_page_config(page_title="Course Advisor | Utica University", page_icon=":material/school:", layout="wide")
+st.set_page_config(page_title="UAIR Academic Assistant | Utica University", page_icon=":material/school:", layout="wide")
 
 signed_in = "banner_id" in st.session_state
 here = Path(__file__).resolve().parent / "views"
-student_home = st.Page(here / "chat.py", title="Ask the advisor", url_path="chat", default=True) if signed_in \
+student_home = st.Page(here / "chat.py", title="Chat", url_path="chat", default=True) if signed_in \
     else st.Page(here / "login.py", title="Sign in", url_path="login", default=True)
 admin = st.Page(here / "admin.py", title="Admin", url_path="admin")
 

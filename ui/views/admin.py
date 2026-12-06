@@ -16,7 +16,7 @@ def admin_credentials():
         a = st.secrets["admin"]
         return a["username"], a["password"]
     except Exception:
-        return "admin", "admin"            # prototype default - set ui/.streamlit/secrets.toml before any real use
+        return "admin", "admin"            # default until ui/.streamlit/secrets.toml sets [admin] username and password
 
 
 def admin_logout():
@@ -31,7 +31,7 @@ def bar(df, x, y, title=None, horizontal=True):
 
 # ------------------------------------------------------------------ login
 if not ss.get("is_admin"):
-    theme.apply("Course Advisor - Administration")
+    theme.apply(f"{theme.APP_NAME} - Administration")
     _, mid, _ = st.columns([1, 1.25, 1])
     with mid:
         st.title("Admin sign-in")
@@ -45,12 +45,11 @@ if not ss.get("is_admin"):
                 ss.is_admin = True
                 st.rerun()
             st.error("Username or password is not correct.")
-        st.caption("Prototype login: admin / admin. Change it in ui/.streamlit/secrets.toml.")
         theme.footer()
     st.stop()
 
 # ------------------------------------------------------------------ dashboard
-theme.apply("Course Advisor - Administration", "Signed in as admin")
+theme.apply(f"{theme.APP_NAME} - Administration", "Signed in as admin")
 c1, c2 = st.columns([5, 1])
 c1.title("Course data dashboard")
 c2.button("Sign out", icon=":material/logout:", on_click=admin_logout, use_container_width=True)
@@ -66,13 +65,13 @@ k[0].metric("Courses", n("courses"))
 k[1].metric("Class sections", n("sections"))
 k[2].metric("Calendar events", n("academic_calendar"))
 k[3].metric("Policy passages", n("policy_passages"))
-k[4].metric("Mock students", n("students"))
+k[4].metric("Students", n("students"))
 
 st.info("**Student chats are not stored.** Conversations live only in the student's browser session and are deleted at sign-out, "
         "so they never appear here. This dashboard is read-only: data is loaded by the database team with `database/load.py`.",
         icon=":material/lock:")
 
-tab1, tab2, tab3, tab4 = st.tabs(["Overview", "Courses", "Sections", "Data checks"])
+tab1, tab2, tab3, tab4 = st.tabs(["Overview", "Courses", "Sections", "Data quality"])
 
 with tab1:
     a, b = st.columns(2)
@@ -137,6 +136,5 @@ with tab4:
         must_be_zero = label.startswith(("Sections whose", "Prerequisite", "Cross-listed"))
         rows.append({"Check": label, "Count": v, "Result": ("OK" if v == 0 else "Problem") if must_be_zero else "Info"})
     st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
-    st.caption("The full test suite (55 checks) is `python database/checks.py`.")
 
 theme.footer()

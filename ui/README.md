@@ -1,4 +1,4 @@
-# Utica CS Course Chatbot: User Interface
+# UAIR Academic Assistant: User Interface
 
 Student chat and admin dashboard (Streamlit). Answers come from the Qwen3 agent in `../ai_agent` (Emmanuel and Suman),
 which uses the team database tools in `../database` (Ashim and Aryan).
@@ -22,8 +22,8 @@ On Windows, if `python` is not found, use `py` instead. Run from inside `ui/` so
 
 | Page | URL | Sign in |
 |---|---|---|
-| Student chat | http://localhost:8501 | any mock Banner ID, e.g. `MOCK0003` (list on the sign-in page) |
-| Admin dashboard | http://localhost:8501/admin | `admin` / `admin` (prototype; change in `.streamlit/secrets.toml`) |
+| Student chat | http://localhost:8501 | a Banner ID from the `students` table (the loaded data set has `MOCK0001` to `MOCK0010`) |
+| Admin dashboard | http://localhost:8501/admin | username and password from `.streamlit/secrets.toml` (`admin` / `admin` if no file is set) |
 
 Database connection defaults match `database/docker-compose.yml` (localhost:5432, postgres / utica, database utica).
 If your database uses another port (e.g. Docker on 5433), set it before starting: `$env:PGPORT="5433"` (PowerShell).
@@ -40,12 +40,20 @@ Choose the engine with `UAIR_ENGINE` before starting the UI: `auto` (default), `
 Example (PowerShell): `$env:UAIR_ENGINE="rules"`. The model and Ollama address come from `OLLAMA_MODEL` and `OLLAMA_URL`.
 The admin dashboard (Data checks tab) shows which engine is active.
 
+## Degree progress and highlighting
+- **Degree progress** (top of the chat and sidebar): one bar split into earned, in-progress and remaining credits, then a
+  progress bar per requirement group (major, concentration or track, electives) with each course shown as a coloured chip.
+  General Education is left out of the percentages because the database lists only the Gen Ed courses already taken.
+- **Highlighting in answers:** course codes are coloured by the student's own status and status words are coloured the same way:
+  green = completed, orange = in progress, red = not passed, gray = not taken.
+- **Summary line:** when an answer mentions two or more courses, a line under it counts them by status.
+
 ## Privacy rules (built in)
 - Chats live only in the browser session (`st.session_state`). They are never written to a file or the database.
 - Sign-out deletes the whole conversation; signing back in starts empty.
 - The admin dashboard is not linked from student pages, is behind its own login, and cannot see chats (they are not stored).
 - Student tools are bound to the signed-in Banner ID (`tools.login()`), so the chat cannot read another student's record.
-- Prototype sign-in uses the Banner ID only (mock students). A real version needs university single sign-on.
+- Sign-in uses the Banner ID only. Connecting university single sign-on is the next step before real student data is used.
 
 ## How the parts connect
 
@@ -61,11 +69,12 @@ The agent answers one question at a time, so the bridge rewrites short follow-up
 | File | What it does |
 |---|---|
 | `app.py` | routes: `/` sign-in or chat, `/admin` dashboard (hidden navigation) |
-| `views/login.py` | Banner ID sign-in, mock student list |
-| `views/chat.py` | chat, student card (credits, standing, program), engine badge, sources, confidence, adviser notices, follow-ups |
-| `views/admin.py` | admin sign-in, read-only dashboard: counts, charts, course and section browser, data checks, engine status |
+| `views/login.py` | Banner ID sign-in |
+| `views/chat.py` | chat, student card, degree progress panel, highlighted answers with a summary line, engine badge, sources, confidence, adviser notices, follow-ups |
+| `views/admin.py` | admin sign-in, read-only dashboard: counts, charts, course and section browser, data quality, engine status |
 | `agent_bridge.py` | loads `ai_agent/agent.py`, picks the engine, converts the agent result for the chat screen |
 | `rules_engine.py` | rule-based backup engine that calls the database tools directly |
+| `progress.py` | degree progress bar, requirement progress with course chips, answer highlighting and summary line |
 | `db.py` | the only UI file that connects to PostgreSQL; imports `database/tools.py` |
 | `theme.py`, `.streamlit/config.toml` | Utica look: orange #E55200, Roboto Slab headings, top bar |
 

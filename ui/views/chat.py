@@ -3,6 +3,7 @@ They are never written to disk or the database, and sign-out deletes them."""
 import time
 import streamlit as st
 import db
+import progress
 import theme
 from agent_bridge import get_answer, engine_label
 
@@ -15,8 +16,9 @@ if t is None:                      # ID disappeared (database reloaded): sign ou
 p = t.get_my_profile()
 name = f"{p['first_name']} {p['last_name']}"
 grad = p["level"] == "graduate"
+status_by_code = progress.course_status(t.get_my_courses()["courses"])
 
-theme.apply("Course Advisor", f"Signed in as {name}")
+theme.apply(theme.APP_NAME, f"Signed in as {name}")
 
 SUGGESTED = (["What courses have I completed?", "What do I still need to graduate?", "Am I eligible for CSC 637?",
               "Thesis or project?", "When is the last day of classes for Fall 2026?"]
@@ -50,9 +52,7 @@ with st.sidebar:
     st.markdown(f"""<div class="ut-card"><div class="name">{name}</div>
       <div class="meta">{p['banner_id']} · {p['level'].title()}{standing}<br>{major}<br>{extra}<br>Entered {p['entry_term']}</div></div>""",
                 unsafe_allow_html=True)
-    earned, need = p["credits_earned"], p["credits_required"]
-    st.progress(min(earned / need, 1.0), text=f"{earned} / {need} credits earned")
-    st.caption(f"{p['credits_in_progress']} credits in progress · {p['credits_remaining']} still needed")
+    progress.credit_bar(p["credits_earned"], p["credits_in_progress"], p["credits_required"], compact=True)
     if p.get("note"):
         st.caption(p["note"])
     if st.button("New conversation", icon=":material/refresh:", use_container_width=True):
@@ -65,11 +65,16 @@ with st.sidebar:
     st.caption(f":material/smart_toy: Answer engine: **{eng}**  \n{eng_status}")
 
 # ------------------------------------------------------------------ conversation
-st.title("Ask the course advisor")
+st.title(theme.APP_NAME)
+with st.expander("My degree progress", icon=":material/insights:", expanded=not ss.messages):
+    progress.degree_panel(t, p)
 
 
 def render(m, i):
-    st.markdown(m["text"])
+    st.markdown(progress.highlight(m["text"], status_by_code))
+    short = progress.summary(f"{m['text']}\n{m.get('details', '')}", status_by_code)
+    if short:
+        st.markdown(short)
     color, label = CONF[m["confidence"]]
     with st.container(horizontal=True):
         st.badge(label, color=color)
@@ -81,7 +86,7 @@ def render(m, i):
                 st.markdown(f"{KIND.get(s['kind'], '')} " + (f"[{s['title']}]({s['url']})" if s.get("url") else s["title"]))
             if m.get("details"):
                 st.caption("Exact database result")
-                st.markdown(m["details"])
+                st.markdown(progress.highlight(m["details"], status_by_code))
             if m.get("tools_used"):
                 st.caption("Database tools used: " + " · ".join(f"`{c}`" for c in m["tools_used"]))
             if m.get("data_note"):
@@ -100,7 +105,9 @@ def render(m, i):
 if not ss.messages:
     with st.chat_message("assistant", avatar=":material/school:"):
         st.markdown(f"Hi {p['first_name']}! I can check **your credits and requirements**, whether you can take a course, **class sections**, "
-                    "**calendar dates** and **university policies**. Every answer comes from the course database and shows its sources.")
+                    "**calendar dates** and **university policies**. Every answer comes from the university course database and shows "
+                    "its sources. Course codes are coloured by your status:")
+        progress.legend()
         st.pills("Suggested", SUGGESTED, key="starter", label_visibility="collapsed", on_change=queue, args=("starter",))
 
 for i, m in enumerate(ss.messages):
@@ -110,7 +117,7 @@ for i, m in enumerate(ss.messages):
         else:
             render(m, i)
 
-st.caption(":material/info: The advisor can make mistakes and gives facts, not recommendations. Confirm decisions with your academic adviser. "
+st.caption(f":material/info: {theme.APP_NAME} can make mistakes and gives facts, not recommendations. Confirm decisions with your academic adviser. "
            "Seat availability is not shown - check the live schedule.")
 prompt = st.chat_input("Ask about your courses, requirements or schedule...")
 if ss.pending and not prompt:

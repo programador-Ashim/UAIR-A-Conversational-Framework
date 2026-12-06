@@ -43,8 +43,8 @@ BACKUP_NAME = "Rule-based backup"
 CODE_RE = re.compile(r"\b([A-Za-z]{2,4})\s*-?\s*(\d{3}[A-Za-z]?)\b")
 STUDENT_TOOLS = {"get_my_profile", "get_my_courses", "check_eligibility", "get_my_requirements"}
 SOURCE = {
-    "get_my_profile": ("Your academic record (mock student)", "record"),
-    "get_my_courses": ("Your academic record (mock student)", "record"),
+    "get_my_profile": ("Your academic record", "record"),
+    "get_my_courses": ("Your academic record", "record"),
     "check_eligibility": ("Your academic record + course prerequisites (team database)", "record"),
     "get_my_requirements": ("Your program requirements and record (team database)", "program"),
     "get_course": ("Course catalog (team database)", "catalog"),

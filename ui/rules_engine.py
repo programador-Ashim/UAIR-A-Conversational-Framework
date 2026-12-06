@@ -108,7 +108,7 @@ def do_profile(ctx, q, p):
         lines.append(f"\n_{p['note']}_")
     if p.get("minor_note"):
         lines.append(f"\n_{p['minor_note']}_")
-    ctx.src("Your academic record (mock student)", "record")
+    ctx.src("Your academic record", "record")
     return answer(ctx, "\n".join(lines), follow_ups=["What do I still need to graduate?", "Show my courses", "What can I take next semester?"],
                   advisor=p.get("minor_note"))
 
@@ -135,7 +135,7 @@ def group_summary(g):
 def do_remaining(ctx, q, p):
     r = ctx.call("get_my_requirements")
     sp = r["student_progress"]
-    ctx.src("Your academic record (mock student)", "record")
+    ctx.src("Your academic record", "record")
     ctx.src("Program requirements (catalog, team database)", "program")
     out = [f"You have **{sp['credits_earned']} of {sp['credits_required']}** credits earned, **{sp['credits_in_progress']}** in progress, "
            f"so **{sp['credits_remaining']}** are still needed (in-progress credits count only after you pass)."]
@@ -243,7 +243,7 @@ def one_eligibility(ctx, q, p):
     if not e.get("found"):
         return answer(ctx, f"I can't find **{code}** in the catalog data. Check the code and try again.", "low")
     ctx.src(f"Course catalog: {code} (team database)", "catalog")
-    ctx.src("Your academic record (mock student)", "record")
+    ctx.src("Your academic record", "record")
     lines = (["_I matched your question to this course by its title._\n"] if by_name else []) + eligibility_lines(e)
     if e["prerequisite_status"] == "not_met":           # one step down the chain: what the missing courses need
         missing = list(dict.fromkeys(it["course"] for o in e["options"] for it in o["all_of"]
@@ -393,7 +393,7 @@ def do_transcript(ctx, q, p):
     status = "in_progress" if any(w in ql for w in ("taking", "in progress", "current", "this semester", "enrolled")) else \
         "completed" if any(w in ql for w in ("completed", "passed", "finished")) else None
     res = ctx.call("get_my_courses", status=status)
-    ctx.src("Your academic record (mock student)", "record")
+    ctx.src("Your academic record", "record")
     if not res["courses"]:
         return answer(ctx, "Your transcript has no courses yet." + (" You are admitted but have not started classes." if p["status"] == "admitted_not_started" else ""),
                       follow_ups=["Can I take CSC 101?", "When does Spring 2027 start?"])
@@ -408,7 +408,7 @@ def do_my_professors(ctx, q, p):
     """'Who is my professor?' -> instructors listed for the courses the student is taking now.
     The record does not store which section the student is in, so every listed section is shown and nothing is guessed."""
     res = ctx.call("get_my_courses", status="in_progress")
-    ctx.src("Your academic record (mock student)", "record")
+    ctx.src("Your academic record", "record")
     if not res["courses"]:
         return answer(ctx, "You have no courses in progress, so there is no current professor to show.",
                       follow_ups=["Who teaches CSC 101?", "What courses have I completed?"])
@@ -431,7 +431,7 @@ def do_my_professors(ctx, q, p):
 def do_next(ctx, q, p):
     """Facts only (no recommendation): required courses not yet taken, with eligibility and whether a section is listed next term."""
     r = ctx.call("get_my_requirements")
-    ctx.src("Your academic record (mock student)", "record")
+    ctx.src("Your academic record", "record")
     ctx.src("Program requirements (catalog, team database)", "program")
     ctx.src(f"Class schedule {NEXT_TERM} (team database)", "schedule")
     todo, seen = [], set()
@@ -475,7 +475,7 @@ def do_culminating(ctx, q, p):
         return answer(ctx, "The thesis (CSC 699) or project (CSC 698) is part of the **MS** program. Your BS program does not have this requirement.",
                       follow_ups=["What do I still need to graduate?"])
     mine = {c["course_code"]: c for c in ctx.call("get_my_courses")["courses"] if c["course_code"] in ("CSC 698", "CSC 699")}
-    ctx.src("Your academic record (mock student)", "record")
+    ctx.src("Your academic record", "record")
     out = []
     if mine:
         c = list(mine.values())[0]

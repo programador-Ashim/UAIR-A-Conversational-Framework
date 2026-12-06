@@ -66,7 +66,3 @@ def query(sql, args=None):
         cur.execute(sql, args)
         cols = [d[0] for d in cur.description]
         return [dict(zip(cols, r)) for r in cur.fetchall()]
-
-
-def mock_students():
-    return query("SELECT banner_id, first_name, last_name, level, status FROM students WHERE banner_id LIKE 'MOCK%%' ORDER BY banner_id")
