@@ -4,7 +4,11 @@
 #   bash deploy/jetstream2/ollama.sh stop
 #   bash deploy/jetstream2/ollama.sh status
 #
-# Why: on some instances the system Ollama service cannot open the GPU. Its "ollama" user is not
+# On the course instance the system service (127.0.0.1:11434) uses the GPU and keeps its models loaded
+# for good (OLLAMA_KEEP_ALIVE=-1, two models at once), so "start" only preloads qwen3:8b and Clef there
+# and "stop" leaves them loaded for everyone.
+#
+# Why the private server exists: on some instances the system Ollama service cannot open the GPU. Its "ollama" user is not
 # in the group that owns /dev/nvidia0 (vglusers on the shared course instance), so it silently runs
 # on the CPU, about 10x slower. Fixing that needs sudo:
 #   sudo usermod -aG <that group> ollama && sudo systemctl restart ollama
@@ -57,10 +61,12 @@ wait_up() { for _ in $(seq 60); do curl -sf "$1/api/tags" >/dev/null && return 0
 # Load the models and report whether Qwen landed on the GPU. Clef is loaded too when UAIR_ROUTER=clef
 # and Clef is served by Ollama (CLEF_SERVER=ollama, the default).
 warm() {
+  # The system service keeps models loaded for good; the private server unloads them after 30 minutes.
+  local keep='"30m"'; [ "$1" = "$SYSTEM_BASE" ] && keep=-1
   # Clef only answers decision requests, so it is loaded with a tiny one.
-  [ "${UAIR_ROUTER:-}" = "clef" ] && [ "${CLEF_SERVER:-ollama}" = "ollama" ] && curl -s "$1/v1/systemone" -d "{\"model\":\"$CLEF\",\"state\":{\"q\":\"hi\"},\"questions\":{\"t\":{\"type\":\"choice\",\"instructions\":\"Pick one.\",\"criteria\":{\"a\":\"a\",\"b\":\"b\"}}}}" >/dev/null
-  [ "${UAIR_NATURAL:-1}" = "0" ] || [ "$NATURAL" = "$MODEL" ] || curl -s "$1/api/generate" -d "{\"model\":\"$NATURAL\",\"keep_alive\":\"30m\"}" >/dev/null
-  curl -s "$1/api/generate" -d "{\"model\":\"$MODEL\",\"keep_alive\":\"30m\"}" >/dev/null
+  [ "${UAIR_ROUTER:-}" = "clef" ] && [ "${CLEF_SERVER:-ollama}" = "ollama" ] && curl -s "$1/v1/systemone" -d "{\"model\":\"$CLEF\",\"keep_alive\":$keep,\"state\":{\"q\":\"hi\"},\"questions\":{\"t\":{\"type\":\"choice\",\"instructions\":\"Pick one.\",\"criteria\":{\"a\":\"a\",\"b\":\"b\"}}}}" >/dev/null
+  [ "${UAIR_NATURAL:-1}" = "0" ] || [ "$NATURAL" = "$MODEL" ] || curl -s "$1/api/generate" -d "{\"model\":\"$NATURAL\",\"keep_alive\":$keep}" >/dev/null
+  curl -s "$1/api/generate" -d "{\"model\":\"$MODEL\",\"keep_alive\":$keep}" >/dev/null
   local where; where=$(curl -s "$1/api/ps" | python3 -c "
 import json, sys
 for m in json.load(sys.stdin).get('models', []):
@@ -97,10 +103,8 @@ stop() {
   if private_running; then
     kill "$(cat "$PIDFILE")" && say "Private Ollama stopped"
   else
-    for m in "$MODEL" "$NATURAL"; do
-      curl -s "$SYSTEM_BASE/api/generate" -d "{\"model\":\"$m\",\"keep_alive\":0}" >/dev/null
-    done
-    say "Qwen unloaded"
+    # The system service is shared and meant to keep its models loaded, so nothing is unloaded there.
+    say "Nothing to stop: the chat uses the system Ollama service, which keeps its models loaded"
   fi
   rm -f "$PIDFILE"
 }

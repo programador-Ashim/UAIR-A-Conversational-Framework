@@ -5,8 +5,8 @@ This moves the chatbot from our laptops to one Jetstream2 GPU instance:
 | Part | Where it runs | Port |
 |---|---|---|
 | PostgreSQL + pgvector | Docker container `utica_db` | 127.0.0.1:5432 |
-| Clef router (`clef:latest`, 27B) | Ollama, same server as Qwen (`/v1/systemone`). Optional: Clef-flash in an SGLang container (`CLEF_SERVER=sglang`) | 127.0.0.1:11436 (SGLang: 30000) |
-| Qwen3 8B (tool arguments and answer wording) | Ollama system service, or a private Ollama if the service can't use the GPU (`ollama.sh`) | 127.0.0.1:11434 or 127.0.0.1:11436 |
+| Clef router (`clef:latest`, 27B) | Ollama, same server as Qwen (`/v1/systemone`). Optional: Clef-flash in an SGLang container (`CLEF_SERVER=sglang`) | 127.0.0.1:11434 (SGLang: 30000) |
+| Qwen3 8B (tool arguments and answer wording) | Ollama system service (a private Ollama on 11436 only if the service can't use the GPU, see `ollama.sh`) | 127.0.0.1:11434 |
 | Streamlit chat | Python virtual environment | 127.0.0.1:8501 |
 
 Every service listens on 127.0.0.1 only. Nothing is reachable from the internet. You open the chat
@@ -72,10 +72,14 @@ Never commit `.env`. It is in `.gitignore`.
 
 ### Qwen must run on the GPU
 
-On some instances, including the shared course instance, the system Ollama service runs on the CPU
-without any error. Its `ollama` user is not in the group that owns `/dev/nvidia0` (`vglusers`), so it
-can't open the GPU. On the course instance that made Qwen about 11 times slower (13.5 vs 148 tokens per second).
+On the course instance the system Ollama service now uses the GPU (its `ollama` user was added to
+`vglusers`). It keeps up to two models loaded for good (`OLLAMA_KEEP_ALIVE=-1`,
+`OLLAMA_MAX_LOADED_MODELS=2`), so qwen3:8b and Clef stay on the GPU (about 34.5 GB of 40 GB) and
+answer without a load delay. `ollama.sh start` only preloads them there, and `ollama.sh stop` leaves
+them loaded. Don't load a third model on the service: it would push one of them out.
 
+On other instances the service can run on the CPU without any error when its `ollama` user is not in
+the group that owns `/dev/nvidia0`. That made Qwen about 11 times slower (13.5 vs 148 tokens per second).
 `start.sh` checks this through `ollama.sh`. If the service can't use the GPU, it starts a private
 Ollama as your own user on `127.0.0.1:11436`. It reads the same downloaded models and points the chat
 at it. `start.sh` prints where Qwen loaded. Check it any time with:
@@ -84,8 +88,8 @@ at it. `start.sh` prints where Qwen loaded. Check it any time with:
 bash deploy/jetstream2/ollama.sh status
 ```
 
-The real fix needs sudo, so ask the instance admin to run:
-`sudo usermod -aG vglusers ollama && sudo systemctl restart ollama`.
+The real fix needs sudo: `sudo usermod -aG vglusers ollama && sudo systemctl restart ollama`
+(already done on the course instance).
 
 ## 5. Security notes
 
