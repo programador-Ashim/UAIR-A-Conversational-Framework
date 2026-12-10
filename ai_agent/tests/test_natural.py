@@ -148,5 +148,18 @@ class Name(unittest.TestCase):
         self.assertIn(name, agent.OUT_OF_SCOPE_ANSWER)
 
 
+class NotFoundIsNotReworded(unittest.TestCase):
+    def test_unknown_course_shown_as_is(self):
+        advisor = FakeAdvisor()
+        advisor.check_eligibility = lambda course_code: {"found": False, "course_code": course_code}
+        call = _tool_call("check_eligibility", {"course_code": "CSC 347"})
+        with patch("ai_agent.agent._db_module", return_value=(lambda: advisor, lambda bid: advisor)), \
+             patch.dict(os.environ, {"UAIR_NATURAL": "1"}), \
+             patch("ai_agent.agent._call_ollama", return_value=call) as llm:
+            result = agent.ask("Am I eligible for CSC 347?", "MOCK0001")
+        self.assertEqual(result["answer"], "CSC 347 was not found in the available course catalog.")
+        self.assertEqual(llm.call_count, 1)   # only the tool choice, no rewording call
+
+
 if __name__ == "__main__":
     unittest.main()

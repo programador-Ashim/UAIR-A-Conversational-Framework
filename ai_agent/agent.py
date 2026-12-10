@@ -1050,6 +1050,8 @@ def _naturalize(question: str, facts: str) -> tuple[str | None, str]:
 # Degree audits mix "all required", "choose one" and concentration rules that a 4B model easily misstates,
 # so their verified template is shown as is.
 NATURAL_SKIP = {"get_my_requirements"}
+# "CSC 347 was not found in the catalog" is already plain; reworded, Qwen turned it into "you are not eligible".
+_NOT_FOUND_RE = re.compile(r"\bwas not found in the available\b")
 
 
 def _policy_sources(facts: str) -> str:
@@ -1080,7 +1082,8 @@ def ask(question: str, banner_id: str | None = None) -> dict:
         decision = clef_router.route(question.strip(), authenticated=banner_id is not None)
     result = _ask(question, banner_id, decision)
     if (_natural_enabled() and result["tools_used"] and not NATURAL_SKIP & set(result["tools_used"])
-            and "technical error" not in result["data_note"].lower()):
+            and "technical error" not in result["data_note"].lower()
+            and not _NOT_FOUND_RE.search(result["answer"])):
         natural, why = _naturalize(question, result["answer"])
         if natural and "search_policy" in result["tools_used"]:
             natural += _policy_sources(result["answer"])
